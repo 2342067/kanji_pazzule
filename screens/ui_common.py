@@ -195,6 +195,11 @@ COMMON_CSS = """
     border: 1px solid #378ADD; background: var(--bg); color: #185fa5;
 }
 .overlay-ok:active { background: #e6f1fb; }
+/* 画面いっぱいに広げるとき（評価実験の流れの1問目で最初に開く遊び方）：後ろの問題とタイマーが見えないようにする
+   余白は8px。横は問題の部品の幅（openOverlay で合わせる）まで広げ、ボタンはカードの下の端に置く */
+.overlay.full { padding: 8px; }
+.overlay.full .overlay-card { height: 100%; max-width: none; }
+.overlay.full .overlay-body { flex: 1 1 auto; min-height: 0; }
 .guide-heading { font-size: 14px; font-weight: bold; color: #185fa5; margin: 14px 0 2px; }
 .guide-heading:first-child { margin-top: 0; }
 .guide-text { margin: 0; }
@@ -309,9 +314,17 @@ function makeHeader(title, buttons, compact) {
 
 // 今の画面の上に重ねてカードを出す。右上の×、下の「閉じる」、カードの外（暗い部分）のどれかを押すと閉じる
 // body はカードの中身、onClose は閉じたときの処理（なくてもよい）
-function openOverlay(root, title, body, onClose) {
+// options（なくてもよい）
+//   full: true なら縦横とも画面いっぱいに広げる（横は root の幅まで）
+//   okLabel: 下のボタンの文言（なければ「閉じる」）
+//   buttonOnly: true なら下のボタンでだけ閉じる（×を出さず、カードの外を押しても閉じない）
+function openOverlay(root, title, body, onClose, options) {
+    const opts = options || {};
     const overlay = el("div", "overlay");
+    if (opts.full) overlay.classList.add("full");
     const card = el("div", "overlay-card");
+    // 横は問題の部品（root）の幅より左右8pxずつ広くする。スマホでは画面の幅いっぱい（左右の余白8px）になる
+    if (opts.full) card.style.maxWidth = Math.round(root.getBoundingClientRect().width + 16) + "px";
     card.setAttribute("role", "dialog");
     card.setAttribute("aria-modal", "true");
     card.setAttribute("aria-label", title);
@@ -322,12 +335,14 @@ function openOverlay(root, title, body, onClose) {
 
     const head = el("div", "overlay-head");
     head.appendChild(el("span", null, title));
-    const x = el("button", "overlay-close");
-    x.type = "button";
-    x.innerHTML = ICON_CLOSE;
-    x.setAttribute("aria-label", "閉じる");
-    x.addEventListener("click", close);
-    head.appendChild(x);
+    if (!opts.buttonOnly) {
+        const x = el("button", "overlay-close");
+        x.type = "button";
+        x.innerHTML = ICON_CLOSE;
+        x.setAttribute("aria-label", "閉じる");
+        x.addEventListener("click", close);
+        head.appendChild(x);
+    }
     card.appendChild(head);
 
     const bodyBox = el("div", "overlay-body");
@@ -335,14 +350,14 @@ function openOverlay(root, title, body, onClose) {
     card.appendChild(bodyBox);
 
     const foot = el("div", "overlay-foot");
-    const ok = el("button", "overlay-ok", "閉じる");
+    const ok = el("button", "overlay-ok", opts.okLabel || "閉じる");
     ok.type = "button";
     ok.addEventListener("click", close);
     foot.appendChild(ok);
     card.appendChild(foot);
 
     overlay.appendChild(card);
-    overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+    if (!opts.buttonOnly) overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
     root.appendChild(overlay);
 }
 

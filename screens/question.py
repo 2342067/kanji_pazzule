@@ -1,5 +1,6 @@
 import streamlit as st
 from db.db import get_questions, get_question_words
+from screens import flow
 from screens.puzzle_component import puzzle
 from screens.title import WORD_COUNTS, difficulties_of
 from screens.ui_common import APP_TITLE
@@ -72,7 +73,9 @@ def show():
 
     words = build_words(get_question_words(question_id))
 
-    result = puzzle(key=f"puzzle_{question_id}", data={"title": APP_TITLE, "info": question_info(), "words": words}, on_submit_change=lambda: None, on_back_change=lambda: None)
+    # 評価実験の流れの1問目だけ、最初から遊び方を開いておく
+    data = {"title": APP_TITLE, "info": question_info(), "words": words, "firstHelp": flow.take_first_help()}
+    result = puzzle(key=f"puzzle_{question_id}", data=data, on_submit_change=lambda: None, on_back_change=lambda: None)
 
     if result.submit is not None:
         st.session_state.answers = result.submit["answers"]
@@ -80,6 +83,16 @@ def show():
         st.session_state.page = "answer"
         st.rerun()
 
+    # 戻る：評価実験の流れの共通・追加の問題では、候補を選ぶ画面に戻る（別の問題に選び直せる）
+    # そのとき、やめるまでの秒数とその時点の解答を「選び直し」シートに書く（解答シートの「解答」列と同じ「1=学 2=」の形）
     if result.back:
-        st.session_state.page = "question_select"
+        if flow.is_repick_target():
+            answers = result.back.get("answers", {}) if isinstance(result.back, dict) else {}
+            seconds = result.back.get("seconds", 0) if isinstance(result.back, dict) else 0
+            numbers = sorted({ch["n"] for word in words for ch in word if "n" in ch})
+            answers_text = " ".join(f"{n}={answers.get(str(n), '')}" for n in numbers)
+            flow.record_repick(question_id, seconds, answers_text)
+            st.session_state.page = "flow_pick"
+        else:
+            st.session_state.page = "question_select"
         st.rerun()

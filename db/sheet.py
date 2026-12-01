@@ -37,3 +37,16 @@ def append_row(sheet_name, header, values):
     if sheet.row_values(1) != header:
         sheet.insert_row(header, 1, value_input_option="RAW")
     sheet.append_row(values, value_input_option="RAW", table_range="A1")
+
+
+def read_rows(sheet_name):
+    """スプレッドシートの sheet_name という名前のシートの全部の行を、1行目（列の名前）を除いて返す
+
+    シートがなければ空のリストを返す。各行は文字列のリスト。
+    """
+    spreadsheet = get_spreadsheet()
+    try:
+        sheet = spreadsheet.worksheet(sheet_name)
+    except gspread.WorksheetNotFound:
+        return []
+    return sheet.get_all_values()[1:]

@@ -25,6 +25,11 @@ export default function(component) {
     if (!parentElement.puzzleState) {
         // pausedMs は遊び方を開いていた時間の合計、pauseStart は遊び方を開いた時刻（開いていなければ null）
         parentElement.puzzleState = { answers: {}, drafts: {}, selected: null, warning: "", confirm: false, backConfirm: false, startedAt: Date.now(), pausedMs: 0, pauseStart: null };
+        // 評価実験の流れの1問目（data.firstHelp）は、最初から遊び方を開いておく（開いている間は経過時間を止める）
+        if (data.firstHelp) {
+            parentElement.puzzleState.firstHelp = true;
+            parentElement.puzzleState.pauseStart = parentElement.puzzleState.startedAt;
+        }
     }
     const state = parentElement.puzzleState;
 
@@ -269,13 +274,17 @@ export default function(component) {
     });
 
     // 遊び方ボタン：開いた時刻を覚えて経過時間を止め、閉じたら止めていた時間を合計に足して再開する
+    // 評価実験の流れの1問目で最初に開くとき（state.firstHelp）は、後ろの問題とタイマーが見えないよう画面いっぱいに広げ、
+    // 下の「問題をはじめる」でだけ閉じる
     function showHelp() {
         if (state.pauseStart === null) state.pauseStart = Date.now();
+        const options = state.firstHelp ? { full: true, okLabel: "問題をはじめる", buttonOnly: true } : {};
         openOverlay(root, "遊び方", helpBody(), () => {
             state.pausedMs += Date.now() - state.pauseStart;
             state.pauseStart = null;
+            state.firstHelp = false;
             infoRow.time.textContent = formatTime(elapsed());
-        });
+        }, options);
     }
     helpButton.addEventListener("click", showHelp);
     // 遊び方を開いたまま画面が作り直されたときは、開いた状態に戻す
@@ -283,6 +292,7 @@ export default function(component) {
 
     // 戻るボタン：入力があるときは、1回目は警告だけ出し、もう一度押したら問題選択に戻る
     // 何も入力していないときは、警告なしですぐ戻る
+    // 戻るときは、その時点の経過時間と入力（漢字1文字として入っているものだけ）を返す（評価実験の選び直しの記録に使う）
     backButton.addEventListener("click", () => {
         const hasInput = Object.keys(state.answers).length > 0 || Object.keys(state.drafts).length > 0;
         if (hasInput && !state.backConfirm) {
@@ -293,7 +303,7 @@ export default function(component) {
             return;
         }
         state.backConfirm = false;
-        setTriggerValue("back", true);
+        setTriggerValue("back", { answers: state.answers, seconds: elapsed() });
     });
 
     render();

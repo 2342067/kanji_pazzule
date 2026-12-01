@@ -1,21 +1,27 @@
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 import streamlit as st
 from db.sheet import append_row
+from screens import flow
 from screens.question import question_info
 
 JST = timezone(timedelta(hours=9))
 
 # ==== スプレッドシート ====
 # 解答の記録（1問ごと）と、全体のアンケート（1人1回）は別のシートに書く。2つは名前で結びつける
+# 評価実験の流れの開始の記録（得意度、選んだ教科）は、flow.py の「開始」シートに書く
+# 解答シートの最後の3列は、評価実験の流れの情報（流れの外で解いた問題は「流れの外」）
+# 流れの中で選び直した問題は、flow.py の「選び直し」シートに書く
 ANSWER_SHEET = "解答"
 ANSWER_HEADER = [
     "送信日時", "名前", "学年", "教科", "難度", "語数", "設問番号", "問題ID",
     "空欄の数", "正解数", "別解", "解答時間（秒）", "解答", "知らない熟語の数", "知らない熟語", "感じた難しさ",
+    "段階", "何問目", "最初に選んだ教科",
 ]
 SURVEY_SHEET = "アンケート"
 SURVEY_HEADER = [
-    "送信日時", "名前", "学年", "面白さ", "使いやすさ", "今後の利用", "理科", "社会", "改善案や要望、感想",
+    "送信日時", "名前", "学年", "面白さ", "使いやすさ", "今後の利用", "改善案や要望、感想",
 ]
 
 # ==== 選択肢 ====
@@ -56,13 +62,13 @@ def question(number, text, note=None):
 def ask_person():
     """名前・学年を聞き、(名前, 学年) を返す。一度送ると、続けて使っている間は入力済みになる
 
-    名前は、解答の記録とアンケートを結びつけるのに使うので、空白をすべて取り除いたものを返す。
+    名前は、解答の記録とアンケートを結びつけるのに使うので、全角・半角をそろえ（NFKC）、空白をすべて取り除いたものを返す。
     """
     name = st.text_input("**名前**", value=st.session_state.get("evaluation_name", ""))
     saved = st.session_state.get("evaluation_grade")
     grade = st.selectbox("**学年**", GRADES, index=GRADES.index(saved) if saved in GRADES else None,
                          placeholder="選んでください")
-    return "".join(name.split()), grade
+    return "".join(unicodedata.normalize("NFKC", name).split()), grade
 
 
 def ask_consent():
@@ -118,22 +124,33 @@ def fix_unknown(key):
 
 
 def show():
-    """解答の送信ページ：解答画面の「解答を送信」から開く。今回解いた問題の記録を1行送る"""
+    """解答の送信ページ：解答画面の「解答を送信」から開く。今回解いた問題の記録を1行送る
+
+    評価実験の流れの途中では、名前・学年・同意は開始の画面で入力済みなので聞かず、送信後は「次へ」で次の問題へ進む。
+    """
     result = st.session_state.get("result")
     if result is None:
         st.write("解答の記録が見つかりません")
         back_button("問題選択に戻る", "question_select")
         return
 
+    in_flow = flow.in_flow()
     st.subheader("解答を送信")
-    st.caption(question_info())
+    st.caption(flow.progress_text() + "　" + question_info() if in_flow else question_info())
 
     if st.session_state.get("evaluation_sent") == result_key(result):
         st.success("送信しました  \nご協力ありがとうございます")
-        back_button("問題選択に戻る", "question_select")
+        if in_flow:
+            if st.button("次へ", type="primary"):
+                flow.advance()
+        else:
+            back_button("問題選択に戻る", "question_select")
         return
 
-    name, grade = ask_person()
+    if in_flow:
+        name, grade = st.session_state.evaluation_name, st.session_state.evaluation_grade
+    else:
+        name, grade = ask_person()
     unknown_key = f"unknown_{result['question_id']}_{result['seconds']}"
     question(1, "知らなかった熟語を選んでください", "いくつでも選べます。なければ「知らない熟語はなかった」を選んでください")
     unknown = st.pills(
@@ -142,7 +159,7 @@ def show():
     )
     question(2, "この問題の難しさはどうでしたか")
     feeling = st.radio("問題の難しさ", FEELINGS, index=None, horizontal=True, label_visibility="collapsed")
-    consent = ask_consent()
+    consent = True if in_flow else ask_consent()
 
     if st.button("送信する", type="primary"):
         if not name or grade is None:
@@ -161,7 +178,7 @@ def show():
                 result["blank_count"], result["ok_count"], "別解" if result["alt"] else "",
                 result["seconds"], result["answers_text"],
                 len(unknown_words), " ".join(unknown_words), feeling,
-            ]
+            ] + flow.record_info()
             if send(ANSWER_SHEET, ANSWER_HEADER, row, name, grade):
                 st.session_state.evaluation_sent = result_key(result)
                 st.rerun()
@@ -171,15 +188,29 @@ def show():
 
 
 def show_survey():
-    """アンケートのページ：タイトル画面の「評価実験アンケート」から開く。全体の感想を1行送る"""
+    """アンケートのページ：評価実験の流れの最後に開く。全体の感想を1行送る
+
+    流れの中では、名前・学年・同意は開始の画面で入力済みなので聞かない。送ったら終わりの画面へ進む。
+    """
+    in_flow = flow.in_flow()
     st.subheader("評価実験アンケート")
 
     if st.session_state.get("survey_sent"):
         st.success("送信しました  \nご協力ありがとうございます")
-        back_button("タイトルに戻る", "title")
+        if in_flow:
+            if st.button("次へ", type="primary"):
+                flow.flow()["done"] = True
+                st.session_state.page = "flow_end"
+                st.rerun()
+        else:
+            back_button("タイトルに戻る", "title")
         return
 
-    name, grade = ask_person()
+    if in_flow:
+        st.write("最後に、全体についてのアンケートに答えてください")
+        name, grade = st.session_state.evaluation_name, st.session_state.evaluation_grade
+    else:
+        name, grade = ask_person()
     hidden = {"index": None, "label_visibility": "collapsed"}
     question(1, "面白かったですか", "1:まったく面白くなかった 〜 5:とても面白かった")
     fun = st.radio("面白さ", SCALE, horizontal=True, **hidden)
@@ -187,26 +218,23 @@ def show_survey():
     usability = st.radio("使いやすさ", SCALE, horizontal=True, **hidden)
     question(3, "今後も利用したいですか")
     reuse = st.radio("今後の利用", REUSE, **hidden)
-    question(4, "理科は得意ですか")
-    science = st.radio("理科", STRENGTHS, horizontal=True, **hidden)
-    question(5, "社会は得意ですか")
-    social = st.radio("社会", STRENGTHS, horizontal=True, **hidden)
-    question(6, "改善案や要望、感想などがあれば書いてください", "空のままでも送れます(書いていただけると嬉しいです)")
+    question(4, "改善案や要望、感想などがあれば書いてください", "空のままでも送れます(書いていただけると嬉しいです)")
     comment = st.text_area("改善案や要望、感想", label_visibility="collapsed")
-    consent = ask_consent()
+    consent = True if in_flow else ask_consent()
 
     if st.button("送信する", type="primary"):
         if not name or grade is None:
             st.error("名前と学年を入力してください")
-        elif None in (fun, usability, reuse, science, social):
+        elif None in (fun, usability, reuse):
             st.error("すべての質問に答えてください（感想は空でも送れます）")
         elif not consent:
             st.error("同意のチェックを入れてください")
         else:
-            row = [now_text(), name, grade, int(fun), int(usability), reuse, science, social, comment.strip()]
+            row = [now_text(), name, grade, int(fun), int(usability), reuse, comment.strip()]
             if send(SURVEY_SHEET, SURVEY_HEADER, row, name, grade):
                 st.session_state.survey_sent = True
                 st.rerun()
 
-    back_button("タイトルに戻る", "title")
+    if not in_flow:
+        back_button("タイトルに戻る", "title")
     show_contact()

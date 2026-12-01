@@ -5,10 +5,10 @@ from screens.ui_common import APP_TITLE, COMMON_CSS, COMMON_JS
 FIELDS = ["理科", "社会", "教養"]
 # 熟語難度は教科によって段階の数が違う
 #   教養：新聞での頻度による3段階
-#   理科・社会：学校段階による2段階（ボタンの文言は仮）
+#   理科・社会：学校段階と頻度を組み合わせた2段階。番号は教養とそろえ、難しいを3にする（2は使わない）
 DIFFICULTIES = {1: "やさしい", 2: "ふつう", 3: "難しい"}
-SCHOOL_DIFFICULTIES = {1: "小学範囲", 2: "小学〜中学範囲"}
-FIELD_DIFFICULTIES = {"理科": SCHOOL_DIFFICULTIES, "社会": SCHOOL_DIFFICULTIES, "教養": DIFFICULTIES}
+TWO_LEVEL_DIFFICULTIES = {1: "やさしい", 3: "難しい"}
+FIELD_DIFFICULTIES = {"理科": TWO_LEVEL_DIFFICULTIES, "社会": TWO_LEVEL_DIFFICULTIES, "教養": DIFFICULTIES}
 WORD_COUNTS = {9: "小", 15: "中", 21: "大"}
 
 
@@ -21,8 +21,9 @@ HTML = '<div class="root"></div>'
 # 教科のボタンは番号マスと同じ枠（2px、角丸8px）の3等分。押すとすぐ問題選択へ進む
 # 押した瞬間は青くなる（ui_common の pressable）
 # 前回選んだ教科は、選択中の青と混ざらないよう、濃い灰色で少しへこんだ（押したあとの）見た目にする
-# 画面の高さいっぱいを使い、上から「ロゴ」「教科のボタン」「評価実験」の3つを間をあけて置く
-# 間の比率は上から 3：2：4（ヘッダーとロゴの間：ロゴと教科の間：教科と評価実験の間）。評価実験の下は16pxだけあける
+# 画面の高さいっぱいを使い、上から「ロゴ」「教科のボタン」を間をあけて置く
+# 間の比率は上から 3：2：4（ヘッダーとロゴの間：ロゴと教科の間：教科の下）。いちばん下は16pxだけあける
+# 評価実験アンケートは評価実験の流れ（flow.py）の最後に入れたので、タイトル画面には出さない
 CSS = COMMON_CSS + """
 .title-page { display: flex; flex-direction: column; min-height: calc(100dvh - 24px); }
 .title-page .gap { flex-basis: 16px; }
@@ -36,16 +37,6 @@ CSS = COMMON_CSS + """
 .opt.last { background: #e2e2e2; border-color: #555; box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.18); }
 /* 前回の教科でも、押した瞬間はほかと同じ青にする */
 .opt.last.pressed { background: #e6f1fb; border-color: #378ADD; box-shadow: none; }
-/* 評価実験アンケートへの入口：教科のボタンから離し、線で区切って出す */
-.survey-box { padding-top: 16px; border-top: 1px solid var(--card-border); }
-.survey-heading { font-size: 14px; font-weight: bold; }
-.survey-note { font-size: 13px; color: var(--sub); margin-top: 2px; }
-/* アンケートのボタンは主な操作ではないので、白地に青の枠と文字にする */
-.survey-button {
-    margin-top: 8px; background: var(--bg); color: #185fa5; font-size: 14px; padding: 8px;
-    font-weight: normal; letter-spacing: 0;
-}
-.survey-button:active { background: #e6f1fb; border-color: #378ADD; }
 """
 
 JS = COMMON_JS + """
@@ -87,18 +78,7 @@ export default function(component) {
     });
     page.appendChild(row);
 
-    // 評価実験の回答を送れる設定のときだけ、アンケートのページへ進むボタンを出す
     gap(4);
-    if (data.evaluation) {
-        const box = el("div", "survey-box");
-        box.appendChild(el("div", "survey-heading", "評価実験に参加している方へ"));
-        box.appendChild(el("div", "survey-note", "問題を解き終わったら、最後に答えてください"));
-        const survey = el("button", "submit survey-button", "評価実験アンケート");
-        survey.type = "button";
-        survey.addEventListener("click", () => setTriggerValue("survey", true));
-        box.appendChild(survey);
-        page.appendChild(box);
-    }
     gap(0);
 }
 """
@@ -120,12 +100,7 @@ def show():
             "about": {"consent_title": CONSENT_TITLE, "consent": CONSENT_TEXT, "contact": CONTACT},
         },
         on_pick_change=lambda: None,
-        on_survey_change=lambda: None,
     )
-
-    if result.survey:
-        st.session_state.page = "survey"
-        st.rerun()
 
     if result.pick is not None:
         # 前回と違う教科を選んだら、熟語難度と問題の大きさは未選択に戻す

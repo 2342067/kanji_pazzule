@@ -3,14 +3,17 @@ from db.db import get_question_words, get_words
 from screens.question import build_words, current_question_id, question_info
 from screens.question_select import progress_key
 from db.sheet import is_enabled
+from screens import flow
 from screens.ui_common import APP_TITLE, COMMON_CSS, COMMON_JS
 
 HTML = '<div class="root"></div>'
 
-# 問題画面と同じ見た目で、番号マスに自分の解答、熟語カードの□に正解の漢字を入れて表示する
+# 問題画面と同じ見た目で、番号マスと熟語カードの□に、自分の解答か模範解答の漢字を入れて表示する
 # 正解は緑枠、不正解は赤枠、番号の横に○×
 # 別解で正解のときは全部を緑枠にし、模範解答と違う漢字の番号には○の代わりに※を付ける
-# 熟語カードは「模範解答」と「自分の解答」をボタンで切り替えられる（上の番号マスは自分の解答のまま）
+# 「自分の解答」と「模範解答」をボタンで切り替えられる（上の番号マスと熟語カードの両方が変わる。最初は自分の解答）
+# ○×※と枠の色は、どちらの表示でも自分の解答の結果のまま
+# 評価実験の流れの途中（data.flow）は、ヘッダーの「タイトルへ」「問題選択」を出さない（解答を送信して次へ進む）
 CSS = COMMON_CSS + """
 .box.ok { border-color: var(--ok); }
 .box.ng { border-color: var(--err); }
@@ -51,8 +54,8 @@ export default function(component) {
     const isOk = (n) => data.alt || isModel(n);
     const okCount = numbers.filter(isOk).length;
 
-    // ヘッダー：右に「タイトル」「問題選択」
-    const header = makeHeader(data.title, [
+    // ヘッダー：右に「タイトル」「問題選択」（評価実験の流れの途中は出さない）
+    const header = makeHeader(data.title, data.flow ? [] : [
         [ICON_HOME, "タイトルへ", () => setTriggerValue("to_title", true)],
         [ICON_BACK, "問題選択", () => setTriggerValue("to_select", true)],
     ], true);
@@ -64,8 +67,10 @@ export default function(component) {
         top.appendChild(document.createTextNode(n + " "));
         top.appendChild(el("span", "mark " + (isOk(n) ? "ok" : "ng"), isModel(n) ? "○" : (isOk(n) ? "※" : "×")));
         box.appendChild(top);
-        // 上の番号マスは自分の解答のまま出す（未解答は空。高さをそろえるため空白を入れる）
-        box.appendChild(el("span", "kanji", answers[String(n)] || "\u00a0"));
+        // 漢字は render() で、選んでいる表示（自分の解答か模範解答）に合わせて入れる
+        const kanji = el("span", "kanji");
+        kanji.dataset.num = n;
+        box.appendChild(kanji);
         bar.appendChild(box);
     });
     header.appendChild(makeQuestionInfo(data.info, data.seconds || 0));
@@ -75,7 +80,7 @@ export default function(component) {
     scoreRow.appendChild(el("div", "score", okCount === numbers.length ? (data.alt ? "全問正解！（別解）" : "全問正解！") : numbers.length + "問中" + okCount + "問正解"));
     const viewSwitch = el("div", "view-switch");
     const viewButtons = {};
-    [["model", "模範解答"], ["mine", "自分の解答"]].forEach(([view, label]) => {
+    [["mine", "自分の解答"], ["model", "模範解答"]].forEach(([view, label]) => {
         const b = el("button", null, label);
         b.type = "button";
         b.addEventListener("click", () => { parentElement.answerView = view; render(); });
@@ -116,10 +121,15 @@ export default function(component) {
         root.appendChild(evalButton);
     }
 
-    // 熟語カードの空欄に、選んでいる表示（模範解答か自分の解答）の漢字を入れる
-    // 自分の解答で未解答の空欄は空のままにする。枠の色（正解は緑、不正解は赤）はどちらの表示でも同じ
+    // 上の番号マスと熟語カードの空欄に、選んでいる表示（自分の解答か模範解答）の漢字を入れる。最初は自分の解答
+    // 自分の解答で未解答のところは空のままにする（番号マスは高さをそろえるため空白を入れる）
+    // 枠の色（正解は緑、不正解は赤）と○×※はどちらの表示でも同じ
     function render() {
-        const view = parentElement.answerView || "model";
+        const view = parentElement.answerView || "mine";
+        root.querySelectorAll(".box .kanji").forEach((kanji) => {
+            const n = kanji.dataset.num;
+            kanji.textContent = (view === "mine" ? answers[n] : correct[n]) || "\u00a0";
+        });
         Object.keys(viewButtons).forEach((v) => viewButtons[v].classList.toggle("on", v === view));
         root.querySelectorAll(".blank").forEach((blank) => {
             const n = blank.dataset.num;
@@ -216,7 +226,7 @@ def show():
     result = answer_screen(
         key=f"answer_{question_id}",
         data={"title": APP_TITLE, "info": question_info(), "words": words, "answers": answers, "alt": alt,
-              "seconds": st.session_state.get("seconds", 0), "evaluation": is_enabled()},
+              "seconds": st.session_state.get("seconds", 0), "evaluation": is_enabled(), "flow": flow.in_flow()},
         on_to_title_change=lambda: None,
         on_to_select_change=lambda: None,
         on_to_evaluation_change=lambda: None,
