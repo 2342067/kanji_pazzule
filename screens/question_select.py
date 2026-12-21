@@ -1,7 +1,10 @@
 import streamlit as st
 from db.db import get_questions
 from screens.title import WORD_COUNTS, difficulties_of
-from screens.ui_common import APP_TITLE, COMMON_CSS, COMMON_JS
+from screens.ui_common import APP_TITLE, COMMON_CSS, COMMON_JS, about_data
+
+# 問題選択に出す設問の数。評価実験で使う条件は23問登録し、設問21〜23を評価実験の流れ専用にする（2026-12-21 決定）
+PUBLIC_QUESTION_COUNT = 20
 
 HTML = '<div class="root"></div>'
 
@@ -45,10 +48,13 @@ export default function(component) {
     root.innerHTML = "";
 
     // ヘッダー：右に「戻る」と「遊び方」。「遊び方」は今の画面に重ねて出す
-    root.appendChild(makeHeader(data.title, [
+    // 評価実験の回答を送れる設定のときは、その右に「評価実験について」（スマホの幅ではアイコンだけ）
+    const buttons = [
         [ICON_BACK, "戻る", () => setTriggerValue("back", true)],
         [ICON_HELP, "遊び方", () => openOverlay(root, "遊び方", helpBody())],
-    ], false));
+    ];
+    if (data.about) buttons.push(aboutButton(root, data.about, true));
+    root.appendChild(makeHeader(data.title, buttons, false));
     // 見出しに、選んでいる教科をかっこで付ける（例：問題選択（教養））
     root.appendChild(el("div", "page-heading", "問題選択（" + data.field + "）"));
 
@@ -125,7 +131,8 @@ def show():
     # 設問は、熟語難度と問題の大きさを両方選んでから出す
     questions = []
     if difficulty is not None and word_count is not None:
-        questions = get_questions(field, difficulty, word_count)
+        # 設問21以降は評価実験の流れ専用（flow.py の CANDIDATES）なので、問題選択には出さない
+        questions = get_questions(field, difficulty, word_count)[:PUBLIC_QUESTION_COUNT]
 
     # 問題ごとの記録（"opened" または "perfect"）。session_state にあるのでアプリを閉じるまで残る
     all_progress = st.session_state.setdefault("progress", {})
@@ -139,6 +146,7 @@ def show():
         key="select_screen",
         data={
             "title": APP_TITLE,
+            "about": about_data(),
             "field": field,
             "difficulties": [[d, label] for d, label in difficulties_of(field).items()],
             "word_counts": [[n, label] for n, label in WORD_COUNTS.items()],

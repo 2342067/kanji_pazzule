@@ -3,7 +3,7 @@ from db.db import get_questions, get_question_words
 from screens import flow
 from screens.puzzle_component import puzzle
 from screens.title import WORD_COUNTS, difficulties_of
-from screens.ui_common import APP_TITLE
+from screens.ui_common import APP_TITLE, about_data
 
 
 def build_words(question_words, with_answers=False):
@@ -52,12 +52,19 @@ def current_question_id():
 
 
 def question_info():
-    """選んでいる問題を「教科・熟語難度・問題の大きさ・設問番号」の形で返す（例：教養・難しい・大・設問10）"""
+    """選んでいる問題を「教科・熟語難度・問題の大きさ・設問番号」の形で返す（例：教養・難しい・大・設問10）
+
+    評価実験の流れの共通・追加の問題では、設問番号ではなく、候補を選ぶ画面で押した番号（1〜3）を出す
+    （候補は設問1・3・4のように飛ぶことがあり、押した番号と食い違うと戸惑うため。記録する設問番号は実際の番号のまま）
+    """
+    number = st.session_state.get("question")
+    if flow.is_repick_target() and st.session_state.get("flow_pick_position"):
+        number = st.session_state.flow_pick_position
     return "・".join([
         str(st.session_state.get("field")),
         difficulties_of(st.session_state.get("field")).get(st.session_state.get("difficulty"), ""),
         WORD_COUNTS.get(st.session_state.get("word_count"), ""),
-        "設問" + str(st.session_state.get("question")),
+        "設問" + str(number),
     ])
 
 
@@ -74,7 +81,8 @@ def show():
     words = build_words(get_question_words(question_id))
 
     # 評価実験の流れの1問目だけ、最初から遊び方を開いておく
-    data = {"title": APP_TITLE, "info": question_info(), "words": words, "firstHelp": flow.take_first_help()}
+    data = {"title": APP_TITLE, "info": question_info(), "words": words, "firstHelp": flow.take_first_help(),
+            "about": about_data()}
     result = puzzle(key=f"puzzle_{question_id}", data=data, on_submit_change=lambda: None, on_back_change=lambda: None)
 
     if result.submit is not None:

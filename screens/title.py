@@ -1,6 +1,5 @@
 import streamlit as st
-from db.sheet import is_enabled
-from screens.ui_common import APP_TITLE, COMMON_CSS, COMMON_JS
+from screens.ui_common import APP_TITLE, COMMON_CSS, COMMON_JS, about_data
 
 FIELDS = ["理科", "社会", "教養"]
 # 熟語難度は教科によって段階の数が違う
@@ -56,7 +55,7 @@ export default function(component) {
     // ヘッダー：ロゴは出さず、右に「遊び方」。押すと今の画面に重ねて遊び方を出す
     // 評価実験の回答を送れる設定のときだけ、その左に「評価実験について」を出す（これも重ねて出す）
     const buttons = [[ICON_HELP, "遊び方", () => openOverlay(root, "遊び方", helpBody())]];
-    if (data.evaluation) buttons.unshift([ICON_INFO, "評価実験について", () => openOverlay(root, "評価実験について", aboutBody(data.about))]);
+    if (data.about) buttons.unshift(aboutButton(root, data.about, false));
     page.appendChild(makeHeader(null, buttons, false));
 
     // タイトルロゴ：中央揃えで大きく出す
@@ -87,17 +86,13 @@ title_screen = st.components.v2.component("title_screen", html=HTML, css=CSS, js
 
 
 def show():
-    # 評価実験の文は evaluation.py と同じものを使う（evaluation は title を読み込むので、ここで読み込む）
-    from screens.evaluation import CONSENT_TITLE, CONSENT_TEXT, CONTACT
-
     result = title_screen(
         key="title_screen",
         data={
             "title": APP_TITLE,
             "fields": [[f, f] for f in FIELDS],
             "field": st.session_state.get("field"),
-            "evaluation": is_enabled(),
-            "about": {"consent_title": CONSENT_TITLE, "consent": CONSENT_TEXT, "contact": CONTACT},
+            "about": about_data(),
         },
         on_pick_change=lambda: None,
     )

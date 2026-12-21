@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import streamlit as st
 from db.sheet import append_row
-from screens import flow
+from screens import flow, page_header
 from screens.question import question_info
 
 JST = timezone(timedelta(hours=9))
@@ -21,7 +21,9 @@ ANSWER_HEADER = [
 ]
 SURVEY_SHEET = "アンケート"
 SURVEY_HEADER = [
-    "送信日時", "名前", "学年", "面白さ", "使いやすさ", "今後の利用", "改善案や要望、感想",
+    "送信日時", "名前", "学年", "面白さ", "使いやすさ",
+    "良かった点", "良かった点（その他）", "悪かった点", "悪かった点（その他）",
+    "今後の利用", "改善案や要望、感想",
 ]
 
 # ==== 選択肢 ====
@@ -35,6 +37,32 @@ FEELINGS = ["とてもやさしい", "やさしい", "ちょうどよい", "難�
 SCALE = ["1", "2", "3", "4", "5"]
 REUSE = ["ぜひ使いたい", "時間があれば使いたい", "あまり使いたくない", "使いたくない"]
 STRENGTHS = ["得意", "ふつう", "苦手"]
+# アンケートの良かった点・悪かった点（いくつでも選べる。「特になし」はほかと同時に選べない。「その他」を選ぶと書く欄が出る）
+NOTHING = "特になし"
+OTHER = "その他"
+GOOD_POINTS = [
+    "知らない熟語を知るきっかけになった",
+    "問題の難しさがちょうどよかった",
+    "教科や難しさを自分で選べるのがよかった",
+    "解けたときに達成感があった",
+    "操作が分かりやすかった",
+    "短い時間で遊べた",
+    "見た目が分かりやすかった",
+    NOTHING,
+    OTHER,
+]
+BAD_POINTS = [
+    "問題が難しすぎた",
+    "問題がやさしすぎた",
+    "知らない熟語が多かった",
+    "教科とあまり関係のない熟語があった",
+    "漢字の入力がしにくかった",
+    "操作の仕方が分かりにくかった",
+    "1問にかかる時間が長かった",
+    "答えが何通りもありそうな問題があった",
+    NOTHING,
+    OTHER,
+]
 
 CONSENT_TITLE = "回答の利用について"
 CONSENT_TEXT = (
@@ -42,7 +70,7 @@ CONSENT_TEXT = (
     "名前と学年は回答の整理のためだけに使い、論文や発表では個人がわかる形で公表しません。"
 )
 # 問い合わせ先：ページのいちばん下に小さく出す。空のままなら出さない
-CONTACT = ""
+CONTACT = "g2342067@tcu.ac.jp"
 
 
 def now_text():
@@ -50,11 +78,11 @@ def now_text():
 
 
 def question(number, text, note=None):
-    """設問文を出す：「Q番号. 設問文」を太字で出し、補足（note）があれば次の行に小さく出す
+    """設問文を出す：「Q番号. 設問文」を太字で出し、補足（note）があれば次の行に小さく出す（前の設問との間は main/style.py の .eval-q であける）
 
     設問文をここで出すので、このあとに置く入力の部品は label_visibility="collapsed" にしてラベルを隠す。
     """
-    st.markdown(f"**Q{number}. {text}**")
+    st.markdown(f'<div class="eval-q">Q{number}. {text}</div>', unsafe_allow_html=True)
     if note:
         st.caption(note)
 
@@ -66,8 +94,9 @@ def ask_person():
     """
     name = st.text_input("**名前**", value=st.session_state.get("evaluation_name", ""))
     saved = st.session_state.get("evaluation_grade")
+    # 学年は選ぶだけにする（filter_mode=None で文字の入力を止める。スマホでキーボードが出ないように）
     grade = st.selectbox("**学年**", GRADES, index=GRADES.index(saved) if saved in GRADES else None,
-                         placeholder="選んでください")
+                         placeholder="選んでください", filter_mode=None)
     return "".join(unicodedata.normalize("NFKC", name).split()), grade
 
 
@@ -84,12 +113,17 @@ def show_contact():
         st.caption(f"問い合わせ先：{CONTACT}")
 
 
-def send(sheet_name, header, row, name, grade):
-    """1行送る。送れたら名前・学年・同意を入力済みとして残し、True を返す"""
+def send(sheet_name, header, row, name, grade, message=st):
+    """1行送る。送れたら名前・学年・同意を入力済みとして残し、True を返す
+
+    送っている間の表示と、送れなかったときの警告は message（ボタンの上に取った st.empty() の場所）に出す。
+    """
     try:
-        append_row(sheet_name, header, row)
+        with message.container():
+            with st.spinner("送信しています…"):
+                append_row(sheet_name, header, row)
     except Exception:
-        st.error("送信できませんでした。通信の状態を確かめて、もう一度「送信する」を押してください")
+        message.error("送信できませんでした。通信の状態を確かめて、もう一度「送信する」を押してください")
         return False
     st.session_state.evaluation_name = name
     st.session_state.evaluation_grade = grade
@@ -108,19 +142,32 @@ def result_key(result):
     return f"{result['question_id']}|{result['seconds']}|{result['answers_text']}"
 
 
-def fix_unknown(key):
-    """知らなかった熟語の選択を整える：「知らない熟語はなかった」と熟語は同時に選べないようにする
+def fix_unknown(key, none_label=NO_UNKNOWN):
+    """いくつでも選べる設問の選択を整える：「なし」の選択肢（none_label）とほかの選択肢は同時に選べないようにする
 
-    「なかった」を選んだら熟語の選択を外し、熟語を選んだら「なかった」を外す。
+    「なし」を選んだらほかの選択を外し、ほかを選んだら「なし」を外す。
+    知らなかった熟語（「知らない熟語はなかった」）と、アンケートの良かった点・悪かった点（「特になし」）で使う。
     """
     current = st.session_state.get(key) or []
     previous = st.session_state.get(key + "_previous", [])
-    if NO_UNKNOWN in current and NO_UNKNOWN not in previous:
-        current = [NO_UNKNOWN]
-    elif NO_UNKNOWN in current and len(current) > 1:
-        current = [word for word in current if word != NO_UNKNOWN]
+    if none_label in current and none_label not in previous:
+        current = [none_label]
+    elif none_label in current and len(current) > 1:
+        current = [word for word in current if word != none_label]
     st.session_state[key] = current
     st.session_state[key + "_previous"] = current
+
+
+def ask_points(number, text, label, options, key):
+    """良かった点・悪かった点の設問を出し、(選んだ選択肢のリスト, その他に書いた内容) を返す"""
+    question(number, text, f"いくつでも選べます。なければ「{NOTHING}」を選んでください")
+    chosen = st.pills(label, options, label_visibility="collapsed", selection_mode="multi",
+                      key=key, on_change=fix_unknown, args=(key, NOTHING)) or []
+    other = ""
+    if OTHER in chosen:
+        other = st.text_input(f"{label}（その他）", placeholder="その他の内容を書いてください",
+                              label_visibility="collapsed", key=key + "_other")
+    return chosen, other.strip()
 
 
 def show():
@@ -128,6 +175,7 @@ def show():
 
     評価実験の流れの途中では、名前・学年・同意は開始の画面で入力済みなので聞かず、送信後は「次へ」で次の問題へ進む。
     """
+    page_header.show()
     result = st.session_state.get("result")
     if result is None:
         st.write("解答の記録が見つかりません")
@@ -139,7 +187,12 @@ def show():
     st.caption(flow.progress_text() + "　" + question_info() if in_flow else question_info())
 
     if st.session_state.get("evaluation_sent") == result_key(result):
-        st.success("送信しました  \nご協力ありがとうございます")
+        message = "送信しました  \nご協力ありがとうございます"
+        # 流れの最後の問題（自由な1問）のあとは、ここで終わりと思われないよう、アンケートが残っていることを伝える
+        step = flow.current_step() if in_flow else None
+        if step is not None and step["stage"] == flow.STAGE_FREE:
+            message += "  \n次のアンケートに答えたら評価実験は終了です"
+        st.success(message)
         if in_flow:
             if st.button("次へ", type="primary"):
                 flow.advance()
@@ -157,19 +210,21 @@ def show():
         "知らなかった熟語", result["words"] + [NO_UNKNOWN], label_visibility="collapsed",
         selection_mode="multi", key=unknown_key, on_change=fix_unknown, args=(unknown_key,),
     )
-    question(2, "この問題の難しさはどうでしたか")
+    question(2, "この問題は自分にとって難しかったですか")
     feeling = st.radio("問題の難しさ", FEELINGS, index=None, horizontal=True, label_visibility="collapsed")
     consent = True if in_flow else ask_consent()
 
+    # 警告と送信中の表示はボタンのすぐ上に出す（ボタンの下だと、スマホでは画面の外に出て気づきにくいため）
+    message = st.empty()
     if st.button("送信する", type="primary"):
         if not name or grade is None:
-            st.error("名前と学年を入力してください")
+            message.error("名前と学年を入力してください")
         elif not unknown:
-            st.error("知らなかった熟語を選んでください。なければ「知らない熟語はなかった」を選んでください")
+            message.error("知らなかった熟語を選んでください。なければ「知らない熟語はなかった」を選んでください")
         elif feeling is None:
-            st.error("問題の難しさを選んでください")
+            message.error("問題の難しさを選んでください")
         elif not consent:
-            st.error("同意のチェックを入れてください")
+            message.error("同意のチェックを入れてください")
         else:
             unknown_words = [word for word in result["words"] if word in unknown]   # 問題の並び順にそろえる
             row = [
@@ -179,7 +234,7 @@ def show():
                 result["seconds"], result["answers_text"],
                 len(unknown_words), " ".join(unknown_words), feeling,
             ] + flow.record_info()
-            if send(ANSWER_SHEET, ANSWER_HEADER, row, name, grade):
+            if send(ANSWER_SHEET, ANSWER_HEADER, row, name, grade, message):
                 st.session_state.evaluation_sent = result_key(result)
                 st.rerun()
 
@@ -193,6 +248,7 @@ def show_survey():
     流れの中では、名前・学年・同意は開始の画面で入力済みなので聞かない。送ったら終わりの画面へ進む。
     """
     in_flow = flow.in_flow()
+    page_header.show()
     st.subheader("評価実験アンケート")
 
     if st.session_state.get("survey_sent"):
@@ -214,24 +270,36 @@ def show_survey():
     hidden = {"index": None, "label_visibility": "collapsed"}
     question(1, "面白かったですか", "1:まったく面白くなかった 〜 5:とても面白かった")
     fun = st.radio("面白さ", SCALE, horizontal=True, **hidden)
-    question(2, "使いやすかったですか", "1:とても使いにくかった 〜 5:とても使いやすかった")
+    question(2, "アプリ部分は使いやすかったですか", "1:とても使いにくかった 〜 5:とても使いやすかった")
     usability = st.radio("使いやすさ", SCALE, horizontal=True, **hidden)
-    question(3, "今後も利用したいですか")
+    good, good_other = ask_points(3, "良かった点を選んでください", "良かった点", GOOD_POINTS, "survey_good")
+    bad, bad_other = ask_points(4, "悪かった点を選んでください", "悪かった点", BAD_POINTS, "survey_bad")
+    question(5, "今後も利用したいですか")
     reuse = st.radio("今後の利用", REUSE, **hidden)
-    question(4, "改善案や要望、感想などがあれば書いてください", "空のままでも送れます(書いていただけると嬉しいです)")
+    question(6, "改善案や要望、感想などを書いてください")
     comment = st.text_area("改善案や要望、感想", label_visibility="collapsed")
     consent = True if in_flow else ask_consent()
 
+    # 警告と送信中の表示はボタンのすぐ上に出す（ボタンの下だと、スマホでは画面の外に出て気づきにくいため）
+    message = st.empty()
     if st.button("送信する", type="primary"):
         if not name or grade is None:
-            st.error("名前と学年を入力してください")
-        elif None in (fun, usability, reuse):
-            st.error("すべての質問に答えてください（感想は空でも送れます）")
+            message.error("名前と学年を入力してください")
+        elif None in (fun, usability, reuse) or not good or not bad or not comment.strip():
+            message.error("すべての質問に答えてください")
+        elif (OTHER in good and not good_other) or (OTHER in bad and not bad_other):
+            message.error("「その他」を選んだ質問は、内容を書いてください")
         elif not consent:
-            st.error("同意のチェックを入れてください")
+            message.error("同意のチェックを入れてください")
         else:
-            row = [now_text(), name, grade, int(fun), int(usability), reuse, comment.strip()]
-            if send(SURVEY_SHEET, SURVEY_HEADER, row, name, grade):
+            # 選んだ選択肢は、選択肢の並び順で「、」区切りにする
+            row = [
+                now_text(), name, grade, int(fun), int(usability),
+                "、".join(p for p in GOOD_POINTS if p in good), good_other,
+                "、".join(p for p in BAD_POINTS if p in bad), bad_other,
+                reuse, comment.strip(),
+            ]
+            if send(SURVEY_SHEET, SURVEY_HEADER, row, name, grade, message):
                 st.session_state.survey_sent = True
                 st.rerun()
 

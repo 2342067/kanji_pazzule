@@ -13,7 +13,6 @@ CSS = COMMON_CSS + """
 .box.error input { color: var(--err); font-size: 16px; }
 .blank.selected { background: var(--sel-bg); border-color: var(--sel-border); }
 .blank { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
-.blank.hold { background: var(--sel-border); border-color: var(--sel-border); }
 """
 
 JS = COMMON_JS + """
@@ -42,7 +41,10 @@ export default function(component) {
 
     root.innerHTML = "";
     // ヘッダー：右に「戻る」と「遊び方」。「遊び方」は今の画面に重ねて出し、開いている間は経過時間を止める
-    const header = makeHeader(data.title || "", [[ICON_BACK, "戻る", null], [ICON_HELP, "遊び方", null]], false);
+    // 評価実験の回答を送れる設定のときは、その右に「評価実験について」（スマホの幅ではアイコンだけ）。開いている間は同じく経過時間を止める
+    const headerButtons = [[ICON_BACK, "戻る", null], [ICON_HELP, "遊び方", null]];
+    if (data.about) headerButtons.push(aboutButton(root, data.about, true, () => pauseTimer()));
+    const header = makeHeader(data.title || "", headerButtons, false);
     const backButton = header.buttons[0];
     const helpButton = header.buttons[1];
     const bar = el("div", "bar");
@@ -75,20 +77,7 @@ export default function(component) {
         box.querySelector(".n").textContent = n;
         const input = box.querySelector("input");
         input.addEventListener("focus", () => select(n));
-        // 選択中の番号の四角をもう一度タップしたら、ハイライトを消す（キーボードは出さない）
-        // 入力中（その四角にカーソルがあるとき）は、何もせず入力を続けられるようにする
-        const deselect = (e) => {
-            if (String(state.selected) !== String(n)) return;
-            if (document.activeElement === input || parentElement.activeElement === input) return;
-            e.preventDefault();
-            state.selected = null;
-            state.warning = "";
-            state.confirm = false;
-            state.backConfirm = false;
-            render();
-        };
-        box.addEventListener("touchstart", deselect, { passive: false });
-        box.addEventListener("mousedown", deselect);
+        // 四角をタップすると、選択中かどうかに関係なく、その番号の入力に移る（入力欄に直接フォーカスする）
         input.addEventListener("blur", () => check(n, input.value));
         input.addEventListener("keydown", (e) => {
             if (e.key === "Enter" && !e.isComposing) input.blur();
@@ -105,12 +94,7 @@ export default function(component) {
             if (ch.n !== undefined) {
                 const blank = el("span", "blank");
                 blank.dataset.num = ch.n;
-                blank.addEventListener("click", () => {
-                    // 長押しのあとに出るクリックは無視する
-                    if (blank.skipClick) { blank.skipClick = false; return; }
-                    toggle(ch.n);
-                });
-                addLongPress(blank, ch.n);
+                blank.addEventListener("click", () => tapBlank(ch.n));
                 slot.appendChild(blank);
                 num.textContent = ch.n;
             } else {
@@ -122,58 +106,56 @@ export default function(component) {
         grid.appendChild(word);
     });
 
-    // 問題側の空欄の長押し：LONG_PRESS_MS 以上押して離すと、上の解答欄の同じ番号が入力状態になる
-    // （スマホでは指を離した瞬間でないとキーボードが出ないため、離したときに移る）
-    // 押している間、時間に達したら色を変えて知らせる。指が動いたら（スクロールなど）取り消す
-    const LONG_PRESS_MS = 300;
-    const LONG_PRESS_MOVE = 10;
-    function addLongPress(blank, n) {
-        let timer = null, ready = false, startX = 0, startY = 0;
-        const cancel = () => {
-            clearTimeout(timer);
-            timer = null;
-            ready = false;
-            blank.classList.remove("hold");
-        };
-        blank.addEventListener("pointerdown", (e) => {
-            cancel();
-            blank.skipClick = false;
-            touchPending = false;
-            startX = e.clientX;
-            startY = e.clientY;
-            timer = setTimeout(() => { ready = true; blank.classList.add("hold"); }, LONG_PRESS_MS);
-        });
-        blank.addEventListener("pointermove", (e) => {
-            if (timer === null) return;
-            if (Math.abs(e.clientX - startX) > LONG_PRESS_MOVE || Math.abs(e.clientY - startY) > LONG_PRESS_MOVE) cancel();
-        });
-        blank.addEventListener("pointercancel", cancel);
-        blank.addEventListener("pointerleave", cancel);
-        blank.addEventListener("contextmenu", (e) => e.preventDefault());
-        const focusBox = () => {
+    // 問題側の空欄のタップ
+    //   選んでいない番号の空欄：その番号を選ぶ（同じ番号をハイライトするだけで、キーボードは出さない）
+    //   選んでいる番号の空欄（2回目のタップ）：上の解答欄の同じ番号の入力に移る
+    // タップの中で入力欄にフォーカスするので、スマホでもキーボードが出る
+    function tapBlank(n) {
+        if (String(state.selected) === String(n)) {
             const box = root.querySelector('.box[data-num="' + n + '"]');
             box.scrollIntoView({ block: "nearest", inline: "center" });
             box.querySelector("input").focus();
-        };
-        let touchPending = false;
-        blank.addEventListener("pointerup", (e) => {
-            const wasReady = ready;
-            cancel();
-            if (!wasReady) return;
-            // 指の場合は touchend で入力に移る（下の説明を参照）
-            if (e.pointerType === "touch") { touchPending = true; return; }
-            blank.skipClick = true;
-            focusBox();
-        });
-        // 指を離したあと、ブラウザは「空欄をクリックした」扱いのイベントを続けて出す。
-        // これが入力欄からカーソルを外してキーボードを閉じてしまうので、長押しのときは止める
-        blank.addEventListener("touchend", (e) => {
-            if (!touchPending) return;
-            touchPending = false;
-            e.preventDefault();
-            focusBox();
-        }, { passive: false });
+        } else {
+            select(n);
+        }
     }
+
+    // 選択の解除：空欄・上の四角・ボタン・遊び方の画面以外の場所（見えている漢字、熟語カードのすき間、余白など）をタップしたら解除する
+    // 処理は root に付ける（iPhone の Safari では、処理を持たない要素のタップが document まで届かないことがあるため）
+    // root は画面が作り直されても同じものが残るので、前の処理を外してから付け直す
+    if (parentElement.puzzleOutsideTap) root.removeEventListener("click", parentElement.puzzleOutsideTap);
+    parentElement.puzzleOutsideTap = (e) => {
+        const target = e.target instanceof Element ? e.target : null;
+        if (target && target.closest(".blank, .box, button, .overlay")) return;
+        if (state.selected === null) return;
+        state.selected = null;
+        state.warning = "";
+        state.confirm = false;
+        state.backConfirm = false;
+        render();
+    };
+    root.addEventListener("click", parentElement.puzzleOutsideTap);
+
+    // 問題の部品の外（PCの左右の余白、スマホの「解答する」より下の余白など）のタップでも解除する
+    // 部品の外には処理を持つ要素がないので、iPhone の Safari でも届く pointerup を document で受ける
+    // （スクロールのために指を動かしたときは pointercancel になり、pointerup は来ないので解除しない）
+    // 画面が作り直されても重ならないよう、前の処理を外してから付け直す。問題画面から移ったあとに届いたら処理を外す
+    const doc = root.ownerDocument;
+    if (parentElement.puzzleOuterTap) doc.removeEventListener("pointerup", parentElement.puzzleOuterTap);
+    parentElement.puzzleOuterTap = (e) => {
+        if (!root.isConnected) {
+            doc.removeEventListener("pointerup", parentElement.puzzleOuterTap);
+            return;
+        }
+        if (e.composedPath().includes(root)) return;   // 部品の中のタップは上の処理に任せる
+        if (state.selected === null) return;
+        state.selected = null;
+        state.warning = "";
+        state.confirm = false;
+        state.backConfirm = false;
+        render();
+    };
+    doc.addEventListener("pointerup", parentElement.puzzleOuterTap);
 
     function render() {
         root.querySelectorAll(".box").forEach((box) => {
@@ -185,7 +167,9 @@ export default function(component) {
             box.classList.toggle("error", state.drafts[n] !== undefined);
             box.classList.toggle("selected", String(state.selected) === n);
         });
+        // 遊び方の例題（.example）の空欄は問題とは別物なので書き直さない（1問目に最初から遊び方を開いたとき、例題の答えが消えていた）
         root.querySelectorAll(".blank").forEach((blank) => {
+            if (blank.closest(".example")) return;
             const n = blank.dataset.num;
             blank.textContent = state.answers[n] || "";
             blank.classList.toggle("selected", String(state.selected) === n);
@@ -201,19 +185,6 @@ export default function(component) {
         state.confirm = false;
         state.backConfirm = false;
         render();
-    }
-
-    // 問題側の空欄：同じ番号をもう一度タップしたらハイライトを消す
-    function toggle(n) {
-        if (String(state.selected) === String(n)) {
-            state.selected = null;
-            state.warning = "";
-            state.confirm = false;
-            state.backConfirm = false;
-            render();
-        } else {
-            select(n);
-        }
     }
 
     // 入力状態から戻ったときにチェックする
@@ -276,6 +247,16 @@ export default function(component) {
     // 遊び方ボタン：開いた時刻を覚えて経過時間を止め、閉じたら止めていた時間を合計に足して再開する
     // 評価実験の流れの1問目で最初に開くとき（state.firstHelp）は、後ろの問題とタイマーが見えないよう画面いっぱいに広げ、
     // 下の「問題をはじめる」でだけ閉じる
+    // 経過時間を止める。返す関数を呼ぶと、止めていた時間を合計に足して再開する（評価実験についてを開いたとき用）
+    function pauseTimer() {
+        if (state.pauseStart === null) state.pauseStart = Date.now();
+        return () => {
+            state.pausedMs += Date.now() - state.pauseStart;
+            state.pauseStart = null;
+            infoRow.time.textContent = formatTime(elapsed());
+        };
+    }
+
     function showHelp() {
         if (state.pauseStart === null) state.pauseStart = Date.now();
         const options = state.firstHelp ? { full: true, okLabel: "問題をはじめる", buttonOnly: true } : {};
@@ -307,7 +288,10 @@ export default function(component) {
     });
 
     render();
-    return () => clearInterval(parentElement.puzzleTimer);
+    return () => {
+        clearInterval(parentElement.puzzleTimer);
+        root.removeEventListener("click", parentElement.puzzleOutsideTap);
+    };
 }
 """
 

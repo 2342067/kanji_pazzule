@@ -7,7 +7,9 @@ words テーブルに登録された熟語から、指定した条件の問題�
 
 実行すると:
     1. 教科、難度、語数、問題数を順に聞く
-       難度は 1：やさしい、2：普通、3：難しい、4：全て
+       難度は教科によって選択肢が違う（DIFFICULTY_LABELS）
+         教養：1：やさしい、2：普通、3：難しい、4：全て
+         理科・社会：1：やさしい、2：難しい、3：全て（難しいはDBの難度3。番号を教養とそろえるため、難度2は使わない）
        語数は 1：9語、2：15語、3：21語、4：全て
        問題数は1条件（難度×語数）あたりの数
     2. 選んだ条件ごとに、以下を行う（全てを選んだ場合は、その分の条件をすべて順に行う）
@@ -19,6 +21,10 @@ words テーブルに登録された熟語から、指定した条件の問題�
             - 見える文字のマスが、全部の文字のマスの MIN_VISIBLE_RATIO 未満
             - 教科が LEVEL_RATIO_FIELDS に入っていて難度が2以上のとき、
               その難度の熟語が語数の LEVEL_RATIO（切り上げ）未満
+            - 教科が LONG_WORD_FIELDS に入っているとき、
+              LONG_WORD_LENGTH 文字以上の熟語が語数の LONG_WORD_RATIO（切り上げ）未満
+            - 教科が NUMBER_COUNT_FIELDS に入っているとき、
+              空欄の番号の数が 語数÷NUMBER_COUNT_DIVISOR（切り上げ）未満
           試行回数の上限は条件ごとに数える
        c. 生成した問題ごとに、空欄の番号をランダムに入れ替え、熟語を並べ替える
           熟語は文字数の少ない順に並べ、同じ文字数の中はランダムにする
@@ -46,9 +52,14 @@ from logic import generate_puzzle
 
 FIELDS = {"1": "理科", "2": "社会", "3": "教養"}
 FIELD_CODES = {"理科": "rika", "社会": "shakai", "教養": "kyoyo"}
-DIFFICULTY_CHOICES = {"1": [1], "2": [2], "3": [3], "4": [1, 2, 3]}
+# 教科ごとの難度（DBの難度: 文言）。理科・社会の難しいは教養とそろえて3にする
+DIFFICULTY_LABELS = {
+    "理科": {1: "やさしい", 3: "難しい"},
+    "社会": {1: "やさしい", 3: "難しい"},
+    "教養": {1: "やさしい", 2: "普通", 3: "難しい"},
+}
 WORD_COUNT_CHOICES = {"1": [9], "2": [15], "3": [21], "4": [9, 15, 21]}
-ALL_CHOICE = "4"
+WORD_COUNT_ALL_CHOICE = "4"
 
 # ==== パラメータ ====
 MAX_TOTAL_ATTEMPTS = 10000          # 1条件あたりの試行回数の上限
@@ -56,6 +67,11 @@ NO_SHARED_PAIR_FIELDS = {"教養"}    # 同じ2文字の並びを持つ熟語を
 MIN_VISIBLE_RATIO = 0.3             # 見える文字のマスの割合の下限
 LEVEL_RATIO_FIELDS = {"教養"}       # 指定難度の熟語の割合を保証する教科
 LEVEL_RATIO = 0.3                   # 難度2以上の問題で、指定難度の熟語が占める割合の下限
+LONG_WORD_FIELDS = {"教養"}         # 長い熟語の割合を保証する教科
+LONG_WORD_LENGTH = 3                # 長い熟語とみなす文字数（この文字数以上）
+LONG_WORD_RATIO = 0.3               # 長い熟語が占める割合の下限
+NUMBER_COUNT_FIELDS = {"教養"}      # 空欄の番号の数を保証する教科
+NUMBER_COUNT_DIVISOR = 3            # 空欄の番号の数の下限は 語数÷この値（切り上げ）
 
 # ==== パス ====
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -86,6 +102,23 @@ def ask_positive_int(message):
         print("1以上の整数を入力してください。")
 
 
+def difficulty_choices(field):
+    """
+    その教科の難度の選択肢を返す。
+    戻り値: (choices, all_key, message)
+        choices: {入力する番号: [DBの難度, ...]}（最後の番号は「全て」）
+        all_key: 「全て」の番号
+        message: 難度を聞くときの文
+    """
+    labels = DIFFICULTY_LABELS[field]
+    choices = {str(i): [difficulty] for i, difficulty in enumerate(labels, start=1)}
+    all_key = str(len(labels) + 1)
+    choices[all_key] = list(labels)
+    options = [f"{key}：{labels[values[0]]}" for key, values in choices.items() if key != all_key]
+    message = f"難度を選んでください（{'、'.join(options)}、{all_key}：全て）"
+    return choices, all_key, message
+
+
 def load_words(field, difficulty):
     """words テーブルから、指定教科で難度が指定以下の語を読み込み、{熟語: 難度} を返す"""
     conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
@@ -112,6 +145,23 @@ def meets_level_ratio(puzzle_words, words, field, difficulty, word_count):
         return True
     required = math.ceil(word_count * LEVEL_RATIO)
     return sum(1 for entry in puzzle_words if words[entry["word"]] == difficulty) >= required
+
+
+def meets_long_word_ratio(puzzle_words, field, word_count):
+    """長い熟語（LONG_WORD_LENGTH 文字以上）の割合の下限を満たすか（対象外の教科なら常に満たす）"""
+    if field not in LONG_WORD_FIELDS:
+        return True
+    required = math.ceil(word_count * LONG_WORD_RATIO)
+    return sum(1 for entry in puzzle_words if len(entry["word"]) >= LONG_WORD_LENGTH) >= required
+
+
+def meets_number_count(puzzle_words, field, word_count):
+    """空欄の番号の数の下限を満たすか（対象外の教科なら常に満たす）"""
+    if field not in NUMBER_COUNT_FIELDS:
+        return True
+    required = math.ceil(word_count / NUMBER_COUNT_DIVISOR)
+    numbers = {number for entry in puzzle_words for _kanji, number in entry["blanks"].values()}
+    return len(numbers) >= required
 
 
 def shuffle_question(puzzle_words):
@@ -169,7 +219,8 @@ def generate_condition(words, field, difficulty, word_count, target):
     """
     1条件（教科・難度・語数）分の問題を、指定の問題数に届くまで生成する。
     words は {熟語: 難度}。
-    指定の語数に届かなかった問題、見える文字の割合や指定難度の熟語の割合が下限に届かない問題は捨てて作り直し、
+    指定の語数に届かなかった問題、見える文字の割合・指定難度の熟語の割合・長い熟語の割合・空欄の番号の数が
+    下限に届かない問題は捨てて作り直し、
     試行回数が上限に達したら作れた分だけで終える。
     戻り値: (rows, attempts)
         rows: CSVに書く行のリスト（1行=1問）
@@ -187,6 +238,10 @@ def generate_condition(words, field, difficulty, word_count, target):
         if visible_ratio(puzzle_words) < MIN_VISIBLE_RATIO:
             continue
         if not meets_level_ratio(puzzle_words, words, field, difficulty, word_count):
+            continue
+        if not meets_long_word_ratio(puzzle_words, field, word_count):
+            continue
+        if not meets_number_count(puzzle_words, field, word_count):
             continue
         shown, answer_text, data = format_question(shuffle_question(puzzle_words))
         rows.append([len(rows) + 1, field, difficulty, word_count, shown, answer_text, data])
@@ -210,18 +265,17 @@ def write_condition(rows, field, difficulty, word_count):
 
 def main():
     field = FIELDS[ask_choice("教科を選んでください（1：理科、2：社会、3：教養）", list(FIELDS.keys()))]
-    difficulty_key = ask_choice(
-        "難度を選んでください（1：やさしい、2：普通、3：難しい、4：全て）", list(DIFFICULTY_CHOICES.keys())
-    )
+    choices, difficulty_all_key, message = difficulty_choices(field)
+    difficulty_key = ask_choice(message, list(choices.keys()))
     word_count_key = ask_choice(
         "語数を選んでください（1：9語、2：15語、3：21語、4：全て）", list(WORD_COUNT_CHOICES.keys())
     )
     target = ask_positive_int("1条件あたりの問題数を入力してください")
 
-    is_all = ALL_CHOICE in (difficulty_key, word_count_key)
+    is_all = difficulty_key == difficulty_all_key or word_count_key == WORD_COUNT_ALL_CHOICE
     skipped = []   # 出力しなかった条件：(難度, 語数, 作れた問題数)
 
-    for difficulty in DIFFICULTY_CHOICES[difficulty_key]:
+    for difficulty in choices[difficulty_key]:
         words = load_words(field, difficulty)
         if not words:
             print(f"{field}の難度{difficulty}以下の語が登録されていません。先に register_words.py で語を登録してください。")

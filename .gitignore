@@ -14,3 +14,7 @@ tools/puzzle_generate/check/
 
 # 評価実験の鍵とスプレッドシートのID（GitHubに上げない）
 .streamlit/secrets.toml
+
+# Wikipedia照会の入力と結果（消した語も含むのでGitHubに上げない）
+tools/wiki_check/input/
+tools/wiki_check/output/

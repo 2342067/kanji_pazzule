@@ -4,7 +4,7 @@ from screens.question import build_words, current_question_id, question_info
 from screens.question_select import progress_key
 from db.sheet import is_enabled
 from screens import flow
-from screens.ui_common import APP_TITLE, COMMON_CSS, COMMON_JS
+from screens.ui_common import APP_TITLE, COMMON_CSS, COMMON_JS, about_data
 
 HTML = '<div class="root"></div>'
 
@@ -55,10 +55,13 @@ export default function(component) {
     const okCount = numbers.filter(isOk).length;
 
     // ヘッダー：右に「タイトル」「問題選択」（評価実験の流れの途中は出さない）
-    const header = makeHeader(data.title, data.flow ? [] : [
+    // 評価実験の回答を送れる設定のときは、その右に「評価実験について」（スマホの幅ではアイコンだけ）
+    const buttons = data.flow ? [] : [
         [ICON_HOME, "タイトルへ", () => setTriggerValue("to_title", true)],
         [ICON_BACK, "問題選択", () => setTriggerValue("to_select", true)],
-    ], true);
+    ];
+    if (data.about) buttons.push(aboutButton(root, data.about, true));
+    const header = makeHeader(data.title, buttons, true);
 
     const bar = el("div", "bar");
     numbers.forEach((n) => {
@@ -115,7 +118,7 @@ export default function(component) {
 
     // 評価実験の回答を送れる設定のときだけ、解答を送信するページへ進むボタンを出す
     if (data.evaluation) {
-        const evalButton = el("button", "submit", "解答を送信");
+        const evalButton = el("button", "submit", data.sendLabel);
         evalButton.type = "button";
         evalButton.addEventListener("click", () => setTriggerValue("to_evaluation", true));
         root.appendChild(evalButton);
@@ -131,7 +134,9 @@ export default function(component) {
             kanji.textContent = (view === "mine" ? answers[n] : correct[n]) || "\u00a0";
         });
         Object.keys(viewButtons).forEach((v) => viewButtons[v].classList.toggle("on", v === view));
+        // 遊び方の例題（.example）の空欄は問題とは別物なので書き直さない
         root.querySelectorAll(".blank").forEach((blank) => {
+            if (blank.closest(".example")) return;
             const n = blank.dataset.num;
             blank.textContent = view === "mine" ? (answers[n] || "") : correct[n];
         });
@@ -180,6 +185,15 @@ def is_alt_answer(question_words, answers, field):
     return all(word in vocabulary for word in filled_words)
 
 
+def send_label():
+    """「解答を送信」ボタンの文言。評価実験の流れの最後の1問（自由な1問）は、普段のアプリと同じ見た目の中で
+    評価実験の送信だと分かるよう「解答を送信（評価実験）」にする"""
+    step = flow.current_step() if flow.in_flow() else None
+    if step is not None and step["stage"] == flow.STAGE_FREE:
+        return "解答を送信（評価実験）"
+    return "解答を送信"
+
+
 def show():
     question_id = current_question_id()
 
@@ -226,7 +240,8 @@ def show():
     result = answer_screen(
         key=f"answer_{question_id}",
         data={"title": APP_TITLE, "info": question_info(), "words": words, "answers": answers, "alt": alt,
-              "seconds": st.session_state.get("seconds", 0), "evaluation": is_enabled(), "flow": flow.in_flow()},
+              "seconds": st.session_state.get("seconds", 0), "evaluation": is_enabled(), "flow": flow.in_flow(),
+              "about": about_data(), "sendLabel": send_label()},
         on_to_title_change=lambda: None,
         on_to_select_change=lambda: None,
         on_to_evaluation_change=lambda: None,

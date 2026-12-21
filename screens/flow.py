@@ -2,9 +2,9 @@
 評価実験の流れ（評価実験専用のURL ?mode=evaluation で開いたときだけ使う）
 
 流れ:
-    1. 開始の画面：説明、名前、学年、理科・社会の得意度、参加する教科（理科／社会／両方）、同意
-       名前と学年で「開始」シートの記録を探し、あれば続きから始めるか、最初から始めるかを選ぶ
-       新しい参加者は「開始」シートに1行書く
+    1. 開始の画面（2枚）
+       1枚目：説明、名前、学年、同意。名前と学年で「開始」シートの記録を探し、あれば続きから始めるか、最初から始めるかを選ぶ
+       2枚目：理科・社会の得意度、参加する教科（理科／社会／両方）。「始める」で「開始」シートに1行書く
     2. 共通の問題（4問、すべて中）：教養のやさしい・難しい、選んだ教科のやさしい・難しい
        （両方を選んだ人は、選んだ教科を理科として進める）
        各条件の候補（CANDIDATES）から1つ選ぶ→問題画面→解答画面→送信→次へ
@@ -22,14 +22,21 @@
 import streamlit as st
 from db.db import get_questions
 from db.sheet import append_row, is_enabled, read_rows
+from screens import page_header
 from screens.title import WORD_COUNTS, difficulties_of
 
 # ==== 共通の問題・追加の問題の候補 ====
-# 条件（教科, 難度, 語数）ごとに、候補にする設問番号を書く（仮に設問1〜3）
+# 条件（教科, 難度, 語数）ごとに、候補にする設問番号を書く
 FLOW_WORD_COUNT = 15
+# 教養（2026-12-21 選定）：条件の中の3問どうしで、同じ熟語も同じ答えの漢字もない組み合わせ。
+#   やさしいの3問と難しいの3問の間でも、同じ熟語・同じ答えの漢字はない
+# 理科・社会：仮（設問1〜3）。語を登録し直して問題を作り直したあとで、同じ基準で選び直す
+# 今後（2026-12-21 決定）：この6条件は23問ずつ登録し、23問から被りの少ない3問を選んで設問21〜23になるよう並べ、
+#   候補はすべて [21, 22, 23] にする（設問21〜23は問題選択には出さない。question_select.PUBLIC_QUESTION_COUNT）。
+#   語の登録と問題の作り直しが済むまでは、今の候補のまま
 CANDIDATES = {
     ("教養", 1, FLOW_WORD_COUNT): [1, 2, 3],
-    ("教養", 3, FLOW_WORD_COUNT): [1, 2, 3],
+    ("教養", 3, FLOW_WORD_COUNT): [1, 3, 4],
     ("理科", 1, FLOW_WORD_COUNT): [1, 2, 3],
     ("理科", 3, FLOW_WORD_COUNT): [1, 2, 3],
     ("社会", 1, FLOW_WORD_COUNT): [1, 2, 3],
@@ -49,9 +56,9 @@ FLOW_STAGES = (STAGE_COMMON, STAGE_EXTRA, STAGE_FREE)
 # 両方を選んだ人は、理科を共通の問題、社会を追加の問題として進める
 CHOICE_BOTH = "両方"
 CHOICES = {
-    "理科": "理科（教養2問、理科2問、自由に選ぶ1問、の計5問）",
-    "社会": "社会（教養2問、社会2問、自由に選ぶ1問、の計5問）",
-    CHOICE_BOTH: "両方（教養2問、理科2問、社会2問、自由に選ぶ1問、の計7問）",
+    "理科": "理科（教養2・理科2・自由1の計5問）",
+    "社会": "社会（教養2・社会2・自由1の計5問）",
+    CHOICE_BOTH: "両方（教養2・理科2・社会2・自由1の計7問）",
 }
 
 # ==== 開始シート ====
@@ -67,9 +74,10 @@ REPICK_HEADER = [
 ]
 
 INTRO_TEXT = (
-    "漢字抜け熟語パズルの評価実験にご協力いただき、ありがとうございます。  \n"
+    # 段落（空行）で分けて、間をあけて読みやすくする
+    "漢字抜け熟語パズルの評価実験にご協力いただき、ありがとうございます。\n\n"
     "この評価実験では、決められた問題をいくつか解いたあと、好きな問題を1問解き、最後にアンケートに答えていただきます。"
-    "問題を1問解くごとに、知らなかった熟語と、感じた難しさを選択してください。  \n"
+    "問題を1問解くごとに、知らなかった熟語と、感じた難しさを選択してください。\n\n"
     "途中でページを閉じてしまっても、同じ名前と学年を入れれば続きから始められます。"
 )
 
@@ -275,11 +283,16 @@ def begin(state):
 # ==== 画面 ====
 
 def show_start():
-    """開始の画面"""
-    from screens.evaluation import (
-        STRENGTHS, ask_consent, ask_person, question, show_contact,
-    )
+    """開始の画面（2枚に分ける）
 
+    1枚目：説明、名前、学年、同意、「次へ」。名前と学年で「開始」シートの記録を探す
+        記録がある人には「続きから始める」「最初から始める」を聞く
+    2枚目：記録がない人と「最初から始める」を押した人に、理科・社会の得意度と参加する教科を聞き、「始める」で流れを始める
+        「戻る」で1枚目に戻り、名前と学年を直せる
+    """
+    from screens.evaluation import ask_consent, ask_person, show_contact
+
+    page_header.show()
     st.subheader("評価実験")
     if not is_enabled():
         st.error("評価実験の回答を送る設定がありません")
@@ -288,49 +301,83 @@ def show_start():
 
     resume = st.session_state.get("flow_resume")
     if resume:
-        st.info(f"前回は{resume['index']}問目まで送信済みです  \n続きから始めますか")
-        if st.button("続きから始める", type="primary"):
-            begin(resume)
-        if st.button("最初から始める"):
-            try:
-                state = start_new(resume["name"], resume["grade"], st.session_state.flow_input["science"],
-                                  st.session_state.flow_input["social"], st.session_state.flow_input["choice"])
-            except Exception:
-                st.error("送信できませんでした。通信の状態を確かめて、もう一度押してください")
-                return
-            begin(state)
-        return
+        show_resume(resume)
+    elif st.session_state.get("flow_start_page") == "questions":
+        show_start_questions()
+    else:
+        name, grade = ask_person()
+        consent = ask_consent()
 
-    name, grade = ask_person()
+        # 警告と読み込み中の表示はボタンのすぐ上に出す（ボタンの下だと、スマホでは画面の外に出て気づきにくいため）
+        message = st.empty()
+        if st.button("次へ", type="primary"):
+            if not name or grade is None:
+                message.error("名前と学年を入力してください")
+            elif not consent:
+                message.error("同意のチェックを入れてください")
+            else:
+                try:
+                    with message.container():
+                        with st.spinner("記録を確認しています…"):
+                            previous = find_previous(name, grade)
+                except Exception:
+                    message.error("読み込めませんでした。通信の状態を確かめて、もう一度「次へ」を押してください")
+                    return
+                # 名前・学年・同意は入力済みとして残す（2枚目の「戻る」で戻ったときと、送信のときに使う）
+                st.session_state.evaluation_name = name
+                st.session_state.evaluation_grade = grade
+                st.session_state.evaluation_consent = True
+                if previous is not None:
+                    st.session_state.flow_resume = previous
+                else:
+                    st.session_state.flow_start_page = "questions"
+                st.rerun()
+    show_contact()
+
+
+def show_resume(resume):
+    """開始の画面：前回の記録がある人に、続きから始めるか、最初から始めるかを聞く"""
+    st.info(f"前回は{resume['index']}問目まで送信済みです  \n続きから始めますか")
+    if st.button("続きから始める", type="primary"):
+        begin(resume)
+    if st.button("最初から始める"):
+        st.session_state.pop("flow_resume", None)
+        st.session_state.flow_start_page = "questions"
+        st.rerun()
+
+
+def show_start_questions():
+    """開始の画面の2枚目：理科・社会の得意度と参加する教科を聞き、「始める」で流れを始める"""
+    from screens.evaluation import STRENGTHS, question
+
+    name, grade = st.session_state.evaluation_name, st.session_state.evaluation_grade
     hidden = {"index": None, "label_visibility": "collapsed"}
     question(1, "理科は得意ですか")
     science = st.radio("理科", STRENGTHS, horizontal=True, **hidden)
     question(2, "社会は得意ですか")
     social = st.radio("社会", STRENGTHS, horizontal=True, **hidden)
-    question(3, "どちらで参加しますか", "理科か社会を選んだ場合も、途中でもう1つの教科の2問を追加できます")
+    question(3, "どちらで参加しますか",
+             "自由1は、教科や難しさを自分で選ぶ1問です  \n理科か社会を選んだ場合も、途中でもう1つの教科の2問を追加できます")
     choice = st.radio("参加する教科", list(CHOICES), format_func=CHOICES.get, **hidden)
-    consent = ask_consent()
 
+    # 警告と読み込み中の表示はボタンのすぐ上に出す
+    message = st.empty()
     if st.button("始める", type="primary"):
-        if not name or grade is None:
-            st.error("名前と学年を入力してください")
-        elif None in (science, social, choice):
-            st.error("すべての質問に答えてください")
-        elif not consent:
-            st.error("同意のチェックを入れてください")
+        if None in (science, social, choice):
+            message.error("すべての質問に答えてください")
         else:
             try:
-                previous = find_previous(name, grade)
-                if previous is not None:
-                    st.session_state.flow_resume = previous
-                    st.session_state.flow_input = {"science": science, "social": social, "choice": choice}
-                    st.rerun()
-                state = start_new(name, grade, science, social, choice)
+                with message.container():
+                    with st.spinner("送信しています…"):
+                        state = start_new(name, grade, science, social, choice)
             except Exception:
-                st.error("送信できませんでした。通信の状態を確かめて、もう一度「始める」を押してください")
+                message.error("送信できませんでした。通信の状態を確かめて、もう一度「始める」を押してください")
                 return
+            st.session_state.pop("flow_start_page", None)
             begin(state)
-    show_contact()
+    if st.button("戻る"):
+        st.session_state.pop("flow_start_page", None)
+        st.rerun()
 
 
 def show_pick():
@@ -338,24 +385,33 @@ def show_pick():
     step = current_step()
     if step is None or step["stage"] == STAGE_FREE:
         go_to_step()
+    page_header.show()
     st.subheader(progress_text())
-    label = "・".join([step["field"], difficulties_of(step["field"])[step["difficulty"]], WORD_COUNTS[FLOW_WORD_COUNT]])
-    st.write(f"**{label}**の問題です  \n下の3問から1つ選んで解いてください  \n"
-             "解答する前なら、問題画面の「戻る」で別の問題に選び直せます")
+    # 問題の大きさは、大きさだと分かるよう語数を添える（例：教養・やさしい・中（15語））
+    size = f"{WORD_COUNTS[FLOW_WORD_COUNT]}（{FLOW_WORD_COUNT}語）"
+    label = "・".join([step["field"], difficulties_of(step["field"])[step["difficulty"]], size])
     count = len(get_questions(step["field"], step["difficulty"], FLOW_WORD_COUNT))
     numbers = [n for n in CANDIDATES[(step["field"], step["difficulty"], FLOW_WORD_COUNT)] if n <= count]
-    columns = st.columns(len(numbers))
-    for column, number in zip(columns, numbers):
-        if column.button(f"設問{number}", key=f"flow_pick_{number}", use_container_width=True):
-            st.session_state.question = number
-            st.session_state.page = "question"
-            st.rerun()
+    # 太字は <b> で付ける（Markdown の ** は「）」の直後で閉じられず、記号がそのまま出てしまうため）
+    st.markdown(f"<b>{label}</b>の問題です<br>下の{len(numbers)}つから好きな番号を1つ選んで解いてください<br>"
+                "解答する前なら、問題画面の「戻る」で別の問題に選び直せます", unsafe_allow_html=True)
+    # ボタンは設問番号ではなく 1、2、3 と出す（順番に解くものではなく、どれを選んでもよいと分かるように）
+    # 横1列に並べる（st.columns はスマホの幅で縦に並んでしまうため、横向きの入れ物を使う。見た目は main/style.py）
+    with st.container(horizontal=True, key="flow_pick_numbers"):
+        for position, number in enumerate(numbers, 1):
+            if st.button(str(position), key=f"flow_pick_{number}"):
+                st.session_state.question = number
+                # 問題画面と解答画面の「設問○」には、この押した番号を出す（question.question_info）
+                st.session_state.flow_pick_position = position
+                st.session_state.page = "question"
+                st.rerun()
 
 
 def show_extra():
     """共通の問題のあと、理科か社会を選んだ人に、追加の問題を解くか聞く画面"""
     f = flow()
     other = SUBJECTS[1 - SUBJECTS.index(f["subject"])]
+    page_header.show()
     st.subheader("共通の問題が終わりました")
     st.write(f"時間があれば、{other}の問題をあと2問解いていただけませんか  \n解かない場合は、好きな問題を1問解いて終わりです")
     if st.button(f"{other}の2問も解く", type="primary"):
@@ -369,9 +425,13 @@ def show_extra():
 
 def show_free():
     """自由な1問の案内の画面"""
+    page_header.show()
     st.subheader(progress_text())
-    st.write("最後に、好きな問題を1問解いてください  \n教科、熟語難度、問題の大きさを自由に選べます")
+    st.write("最後に、全ての問題の中から好きな問題を1問解いてください  \n教科、難度、問題の大きさを自由に選べます\n\n"
+             "ここからは実際のアプリと同じ見た目です。  \n最後のアンケートの使いやすさは、以降の画面での操作感で答えてください")
     if st.button("問題を選ぶ", type="primary"):
+        # 教科も選び直してもらうので、それまでの問題の教科をタイトル画面で「前回の教科」として示さない
+        st.session_state.field = None
         st.session_state.difficulty = None
         st.session_state.word_count = None
         st.session_state.page = "title"
@@ -380,8 +440,10 @@ def show_free():
 
 def show_end():
     """終わりの画面"""
+    page_header.show()
     st.subheader("評価実験は以上です")
-    st.write("ご協力ありがとうございました  \n続けて問題を解いて、そのたびに解答を送っていただけると、さらに助かります")
+    st.write("ご協力ありがとうございました  \n同じリンクから自分の名前で入り、「続きから始める」を選ぶと他の問題を解くこともできます。\n\n"
+             "続けて問題を解いたら、そのたびに解答を送っていただけると、さらに助かります")
     if st.button("続けて問題を解く", type="primary"):
         st.session_state.page = "title"
         st.rerun()

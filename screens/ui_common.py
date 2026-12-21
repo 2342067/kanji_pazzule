@@ -49,9 +49,10 @@ GUIDE_HELP = {
             "heading": "入力のしかた",
             "items": [
                 "画面の上に並んだ番号のマスをタップして、漢字を1文字入力します",
-                "入力した漢字は、同じ番号の空欄すべてに入ります",
-                "熟語の空欄をタップすると、同じ番号のマスと空欄に色が付きます",
-                "熟語の空欄を長押しすると、その番号の入力に移ります",
+                "入力した漢字は、同じ番号のマスすべてに入ります",
+                "下の画面のマスをタップすると、同じ番号のマスをハイライトできます",
+                "ハイライトされたマスをもう一度タップすることでも、その番号の入力ができます",
+                "他の場所をタップすることでハイライトを解除できます",
             ],
         },
         {
@@ -76,18 +77,34 @@ GUIDE_HELP = {
 # ==== 「評価実験について」の文章 ====
 # 回答の利用についての文と問い合わせ先は、アンケートのページ（evaluation.py）と同じものを画面側から渡す
 GUIDE_ABOUT = {
-    "intro": "卒業研究で作った「漢字抜け熟語パズル」を実際に解いてもらい、問題の難しさや使いやすさを調べる実験です。",
+    "intro": "卒業研究で作った「漢字抜け熟語パズル」を実際に解いていただき、熟語の難しさの分け方が合っているかを調べる実験です。",
     "steps_heading": "流れ",
     "steps": [
-        "教科を選び、熟語難度と問題の大きさを選んで、問題を解きます",
-        "解答したら、解答の画面の下にある「解答を送信」から、その問題の記録を送ります（1問解くごとに送ります）",
-        "解き終わったら、タイトルの画面の「評価実験アンケート」に答えます（最後に1回だけ）",
+        "名前と学年を入力し、理科と社会が得意かどうかと、参加する教科（理科、社会、両方）を選びます",
+        "流れに沿って決められた条件の問題を解きます（教養のやさしい・難しいと、選んだ教科のやさしい・難しい）。条件ごとに、3問の中から1つ選んで解きます",
+        "1問解くごとに、知らなかった熟語と、感じた難しさを選んで送信します",
+        "最後に、教科や難しさを自分で選んだ問題を1問解き、全体のアンケートに答えます",
+        "「評価実験は以上です」のページが表示されたら完了です",
     ],
     "notes_heading": "お願い",
     "notes": [
-        "解答の記録とアンケートは名前で結びつけます。毎回同じ名前を入力してください",
+        "評価実験には、案内でお送りした評価実験用のページから参加してください",
+        "途中でページを閉じてしまっても、同じ名前と学年を入れれば続きから始められます",
+        "評価実験が終わったあとも、もし問題を解いたら解答をそのまま送信していただけると助かります",
     ],
 }
+
+def about_data():
+    """「評価実験について」に出す、回答の利用についての文と問い合わせ先を返す。評価実験の回答を送れない設定なら None
+
+    None のときは、どの画面でも「評価実験について」のボタンを出さない
+    """
+    from db.sheet import is_enabled
+    from screens.evaluation import CONSENT_TITLE, CONSENT_TEXT, CONTACT
+    if not is_enabled():
+        return None
+    return {"consent_title": CONSENT_TITLE, "consent": CONSENT_TEXT, "contact": CONTACT}
+
 
 COMMON_CSS = """
 .root {
@@ -109,9 +126,10 @@ COMMON_CSS = """
 /* ヘッダー：左にタイトル、右にボタン。画面上部に固定 */
 .header { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 4px 0; }
 .title-row { display: flex; justify-content: space-between; align-items: center; height: 32px; margin-bottom: 4px; }
-.title { font-size: 18px; font-weight: bold; flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* ヘッダーのロゴ：文字18px相当の大きさ（ロゴの高さ35 × 18/26） */
-.title svg { display: block; height: 24.23px; width: auto; }
+.title { font-size: 18px; font-weight: bold; flex: 1 1 0; min-width: 0; margin-right: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* ヘッダーのロゴ：文字18px相当の大きさ（ロゴの高さ35 × 18/26。幅は 249.54 × 24.23/35 = 172.75px）
+   右のボタンが多くて入りきらない幅のスマホでは、切れないよう、残りの幅に合わせてロゴを縮める */
+.title svg { display: block; width: 100%; max-width: 172.75px; height: auto; }
 /* タイトル画面の大きいロゴ：文字26px相当。画面より広いときは縮める */
 .title-logo { text-align: center; margin: 24px 0; }
 .title-logo svg { display: inline-block; width: 281.54px; max-width: 100%; height: auto; }
@@ -129,6 +147,13 @@ COMMON_CSS = """
 .opt.pressed, .qbtn.pressed { transform: scale(0.95); background: #e6f1fb; border-color: #378ADD; color: #185fa5; }
 .hbtn.pressed { transform: scale(0.95); background: var(--gray-bg); }
 .hbtn.confirm { border-color: var(--err); color: var(--err); background: var(--err-bg); }
+/* ロゴのあるヘッダーの「評価実験について」：スマホの幅ではボタンが入りきらないので、アイコンだけにする（文字は読み上げ用に残す） */
+@media (max-width: 480px) {
+    .hbtn.narrow-icon { padding: 6px; }
+    .hbtn.narrow-icon span { display: none; }
+}
+/* 評価実験専用のページ（Streamlit の部品で作っている画面）のいちばん上の赤い表示 */
+.eval-only { color: var(--err); font-size: 14px; font-weight: bold; padding-top: 8px; }
 /* 解答画面のボタンは文字が長いので、幅の狭いスマホでは小さくしてタイトルが切れないようにする */
 @media (max-width: 400px) {
     .head-buttons.compact .hbtn { font-size: 12px; padding: 6px 7px 6px 4px; gap: 0; }
@@ -282,17 +307,30 @@ function pressable(b, keep) {
 }
 
 // ヘッダーのボタン。押した感を付ける（「戻る」の確認や遊び方のように画面が変わらないこともあるので、離したら外す）
-function headerButton(icon, label) {
+function headerButton(icon, label, cls) {
     const b = el("button", "hbtn");
     b.type = "button";
     b.innerHTML = icon;
     b.appendChild(el("span", null, label));
+    b.setAttribute("aria-label", label);   // アイコンだけのときも何のボタンか分かるように
+    if (cls) b.classList.add(cls);
     pressable(b, false);
     return b;
 }
 
+// ヘッダーの「評価実験について」ボタン（makeHeader に渡す形）。押すと今の画面に重ねて評価実験についてを出す
+// about は ui_common.about_data() で作ったもの。narrow が true なら、スマホの幅ではアイコンだけにする（ロゴのあるヘッダー用）
+// onOpen（なくてもよい）は開いたときの処理で、閉じたときの処理を返す（問題画面で経過時間を止めるため）
+function aboutButton(root, about, narrow, onOpen) {
+    const open = () => {
+        const onClose = onOpen ? onOpen() : null;
+        openOverlay(root, "評価実験について", aboutBody(about), onClose);
+    };
+    return [ICON_INFO, "評価実験について", open, narrow ? "narrow-icon" : null];
+}
+
 // ヘッダーを作る。title があれば左にヘッダー用のロゴを出し、なければ空にする
-// buttons は [アイコン, 文字, 押したときの処理] の並び。compact は解答画面用
+// buttons は [アイコン, 文字, 押したときの処理, 足すクラス（なくてもよい）] の並び。compact は解答画面用
 function makeHeader(title, buttons, compact) {
     const h = el("div", "header");
     const row = el("div", "title-row");
@@ -301,8 +339,8 @@ function makeHeader(title, buttons, compact) {
     row.appendChild(titleBox);
     const group = el("div", "head-buttons");
     if (compact) group.classList.add("compact");
-    h.buttons = buttons.map(([icon, label, onClick]) => {
-        const b = headerButton(icon, label);
+    h.buttons = buttons.map(([icon, label, onClick, cls]) => {
+        const b = headerButton(icon, label, cls);
         if (onClick) b.addEventListener("click", onClick);
         group.appendChild(b);
         return b;
