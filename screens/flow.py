@@ -24,6 +24,7 @@ from db.db import get_questions
 from db.sheet import append_row, is_enabled, read_rows
 from screens import page_header
 from screens.title import WORD_COUNTS, difficulties_of
+from screens.ui_common import SUBJECT_WORDS_NOTE
 
 # ==== 共通の問題・追加の問題の候補 ====
 # 条件（教科, 難度, 語数）ごとに、候補にする設問番号を書く
@@ -393,8 +394,12 @@ def show_pick():
     count = len(get_questions(step["field"], step["difficulty"], FLOW_WORD_COUNT))
     numbers = [n for n in CANDIDATES[(step["field"], step["difficulty"], FLOW_WORD_COUNT)] if n <= count]
     # 太字は <b> で付ける（Markdown の ** は「）」の直後で閉じられず、記号がそのまま出てしまうため）
-    st.markdown(f"<b>{label}</b>の問題です<br>下の{len(numbers)}つから好きな番号を1つ選んで解いてください<br>"
-                "解答する前なら、問題画面の「戻る」で別の問題に選び直せます", unsafe_allow_html=True)
+    text = (f"<b>{label}</b>の問題です<br>下の{len(numbers)}つから好きな番号を1つ選んで解いてください<br>"
+            "解答する前なら、問題画面の「戻る」で別の問題に選び直せます")
+    # 理科・社会の問題の前には、熟語の性質（教科らしくない語も含む）を伝える
+    if step["field"] in SUBJECTS:
+        text += "<br>" + SUBJECT_WORDS_NOTE
+    st.markdown(text, unsafe_allow_html=True)
     # ボタンは設問番号ではなく 1、2、3 と出す（順番に解くものではなく、どれを選んでもよいと分かるように）
     # 横1列に並べる（st.columns はスマホの幅で縦に並んでしまうため、横向きの入れ物を使う。見た目は main/style.py）
     with st.container(horizontal=True, key="flow_pick_numbers"):

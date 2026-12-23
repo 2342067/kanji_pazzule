@@ -27,6 +27,9 @@ def _read_logo(name):
 TITLE_LOGO_SVG = _read_logo("title.svg")
 HEADER_LOGO_SVG = _read_logo("header.svg")
 
+# 理科・社会の熟語の性質（遊び方と、評価実験で理科・社会の問題を選ぶ画面に出す）
+SUBJECT_WORDS_NOTE = "理科・社会の熟語は、教科書に出てくる語から作っているため、教科らしくない語も含みます"
+
 # ==== 「遊び方」の文章 ====
 # rules：ルール、example：例題の図（c は見える漢字、n は空欄の番号）と答え、sections：見出しと箇条書き
 GUIDE_HELP = {
@@ -63,6 +66,10 @@ GUIDE_HELP = {
                 "未解答があるときは、もう一度押すと解答します",
                 "模範解答と違っても、すべての熟語が成り立っていれば正解です（別解）",
             ],
+        },
+        {
+            "heading": "理科・社会の熟語",
+            "items": [SUBJECT_WORDS_NOTE],
         },
         {
             "heading": "経過時間",

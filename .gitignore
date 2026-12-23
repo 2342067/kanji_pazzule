@@ -18,3 +18,5 @@ tools/puzzle_generate/check/
 # Wikipedia照会の入力と結果（消した語も含むのでGitHubに上げない）
 tools/wiki_check/input/
 tools/wiki_check/output/
+tools/wiki_check/kyoyo/input/
+tools/wiki_check/kyoyo/output/

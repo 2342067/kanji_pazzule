@@ -5,6 +5,7 @@ import streamlit as st
 from db.sheet import append_row
 from screens import flow, page_header
 from screens.question import question_info
+from screens.title import difficulties_of
 
 JST = timezone(timedelta(hours=9))
 
@@ -17,6 +18,7 @@ ANSWER_SHEET = "解答"
 ANSWER_HEADER = [
     "送信日時", "名前", "学年", "教科", "難度", "語数", "設問番号", "問題ID",
     "空欄の数", "正解数", "別解", "解答時間（秒）", "解答", "知らない熟語の数", "知らない熟語", "感じた難しさ",
+    "表示の難度との比較",
     "段階", "何問目", "最初に選んだ教科",
 ]
 SURVEY_SHEET = "アンケート"
@@ -34,6 +36,8 @@ GRADES = (
 )
 NO_UNKNOWN = "知らない熟語はなかった"
 FEELINGS = ["とてもやさしい", "やさしい", "ちょうどよい", "難しい", "とても難しい"]
+# 解答を送信の Q3：問題の難度（やさしい・ふつう・難しい）に対して、難しさが合っていたか
+COMPARED = ["やさしすぎた", "少しやさしかった", "合っていた", "少し難しかった", "難しすぎた"]
 SCALE = ["1", "2", "3", "4", "5"]
 REUSE = ["ぜひ使いたい", "時間があれば使いたい", "あまり使いたくない", "使いたくない"]
 STRENGTHS = ["得意", "ふつう", "苦手"]
@@ -212,6 +216,10 @@ def show():
     )
     question(2, "この問題は自分にとって難しかったですか")
     feeling = st.radio("問題の難しさ", FEELINGS, index=None, horizontal=True, label_visibility="collapsed")
+    # Q3 は Q2 のあとに聞く（先に難度を意識させると、Q2 の答えが引っぱられるため）
+    level = difficulties_of(result["field"]).get(result["difficulty"], "")
+    question(3, f"この問題の難しさは、「{level}」として合っていましたか")
+    compared = st.radio("表示の難度との比較", COMPARED, index=None, horizontal=True, label_visibility="collapsed")
     consent = True if in_flow else ask_consent()
 
     # 警告と送信中の表示はボタンのすぐ上に出す（ボタンの下だと、スマホでは画面の外に出て気づきにくいため）
@@ -223,6 +231,8 @@ def show():
             message.error("知らなかった熟語を選んでください。なければ「知らない熟語はなかった」を選んでください")
         elif feeling is None:
             message.error("問題の難しさを選んでください")
+        elif compared is None:
+            message.error(f"「{level}」として合っていたかを選んでください")
         elif not consent:
             message.error("同意のチェックを入れてください")
         else:
@@ -232,7 +242,7 @@ def show():
                 result["field"], result["difficulty"], result["word_count"], result["question"], result["question_id"],
                 result["blank_count"], result["ok_count"], "別解" if result["alt"] else "",
                 result["seconds"], result["answers_text"],
-                len(unknown_words), " ".join(unknown_words), feeling,
+                len(unknown_words), " ".join(unknown_words), feeling, compared,
             ] + flow.record_info()
             if send(ANSWER_SHEET, ANSWER_HEADER, row, name, grade, message):
                 st.session_state.evaluation_sent = result_key(result)
