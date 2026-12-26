@@ -34,6 +34,9 @@ def append_row(sheet_name, header, values):
         sheet = spreadsheet.worksheet(sheet_name)
     except gspread.WorksheetNotFound:
         sheet = spreadsheet.add_worksheet(title=sheet_name, rows=1000, cols=len(header))
+    # 列が足りないと書き込めないので、見出しの数まで列を増やす（列を足した見出しに変えたとき用）
+    if sheet.col_count < len(header):
+        sheet.add_cols(len(header) - sheet.col_count)
     if sheet.row_values(1) != header:
         sheet.insert_row(header, 1, value_input_option="RAW")
     sheet.append_row(values, value_input_option="RAW", table_range="A1")

@@ -14,7 +14,7 @@
        a. 子の候補：親の漢字を含み、まだ問題に入っていない熟語
           no_shared_pair のときは、問題に入った熟語と同じ2文字の並びを持つ熟語も外す
        b. 候補がなければ、その親からは子をつなげない
-       c. 子の数を CHILD_COUNT_WEIGHTS の確率で決める
+       c. 子の数を child_weights の確率で決める（generate.py が難度ごとに渡す。指定がなければ CHILD_COUNT_WEIGHTS）
           親を作った子が1個だけだった場合は FORCED_CHILD_COUNT 個にする
           どちらも、残りの語数と候補の数を超えない（足りなければ選べるだけ選ぶ）
        d. 子を1個ずつランダムに選ぶ。no_shared_pair のときは、選ぶたびに、
@@ -49,7 +49,7 @@ from collections import defaultdict, deque
 
 # ==== パラメータ ====
 ADDITIONAL_BLANK_PROBABILITY = 0.4                # 残り文字1つごとに独立適用
-CHILD_COUNT_WEIGHTS = {2: 0.5, 3: 0.3, 4: 0.2}    # 1つの親から選ぶ子の数とその確率
+CHILD_COUNT_WEIGHTS = {2: 0.5, 3: 0.3, 4: 0.2}    # 1つの親から選ぶ子の数とその確率（child_weights を指定しないときの値）
 FORCED_CHILD_COUNT = 4                            # 子が1個しか選べなかった場合、その子が作った空欄から選ぶ子の数
 MAX_BLANK_TRIES = 5                               # 段階1：同じ子のまま空欄の付け方を試す回数
 MAX_CHILD_TRIES = 5                               # 段階2：1つの親で子を選ぶ回数
@@ -73,10 +73,11 @@ def char_pairs(word):
     return {word[i:i + 2] for i in range(len(word) - 1)}
 
 
-def decide_child_count():
-    """1つの親から選ぶ子の数を、CHILD_COUNT_WEIGHTS の確率で決める"""
-    counts = list(CHILD_COUNT_WEIGHTS.keys())
-    weights = list(CHILD_COUNT_WEIGHTS.values())
+def decide_child_count(child_weights=None):
+    """1つの親から選ぶ子の数を、child_weights（指定がなければ CHILD_COUNT_WEIGHTS）の確率で決める"""
+    child_weights = child_weights or CHILD_COUNT_WEIGHTS
+    counts = list(child_weights.keys())
+    weights = list(child_weights.values())
     return random.choices(counts, weights=weights)[0]
 
 
@@ -292,9 +293,9 @@ def register_group(state, group, assignment):
         register_word(state, word, assignment[word] | {group.parent}, force_next, group)
 
 
-def choose_count(group, state, target_word_count):
+def choose_count(group, state, target_word_count, child_weights=None):
     """子の数を決める（残りの語数を超えない）"""
-    wanted = FORCED_CHILD_COUNT if group.force_four else decide_child_count()
+    wanted = FORCED_CHILD_COUNT if group.force_four else decide_child_count(child_weights)
     return min(wanted, target_word_count - len(state.used_words))
 
 
@@ -335,11 +336,12 @@ def is_consistent(puzzle_words):
     return True
 
 
-def generate_puzzle(words, target_word_count, seed=None, no_shared_pair=False):
+def generate_puzzle(words, target_word_count, seed=None, no_shared_pair=False, child_weights=None):
     """
     1つのパズルを生成する。
     no_shared_pair が True のときは、同じ2文字の並びを持つ熟語を同じ問題に入れない
     （例：裁判所と裁判長、中学と中学校）。
+    child_weights は子の数の確率（{子の数: 確率}）。指定がなければ CHILD_COUNT_WEIGHTS。
     戻り値:
         puzzle_words: [{"word": str, "blanks": {index: (kanji, number)}}, ...]
         stats: {"reached": bool, "word_count": int, "skip_count": int, "retries": int,
@@ -379,7 +381,7 @@ def generate_puzzle(words, target_word_count, seed=None, no_shared_pair=False):
                 continue
             group = Group(state.copy(), parent, force_four, state.kanji_creator[parent], candidates)
             group.children = pick_children(
-                candidates, choose_count(group, state, target_word_count),
+                candidates, choose_count(group, state, target_word_count, child_weights),
                 no_shared_pair, parent, state.kanji_number
             )
             if not group.children:
@@ -438,7 +440,7 @@ def generate_puzzle(words, target_word_count, seed=None, no_shared_pair=False):
                 group.child_tries += 1
                 before = group.before
                 children = pick_children(
-                    group.candidates, choose_count(group, before, target_word_count),
+                    group.candidates, choose_count(group, before, target_word_count, child_weights),
                     no_shared_pair, group.parent, before.kanji_number
                 )
                 if not children:

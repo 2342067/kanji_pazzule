@@ -16,6 +16,7 @@ words テーブルに登録された熟語から、指定した条件の問題�
        a. puzzle.db（プロジェクト直下）の words テーブルから、その教科で難度が指定以下の語を読み込む（累積）
        b. 指定の問題数に届くまで問題を生成する（1問の作り方は logic.py の generate_puzzle）
           教科が NO_SHARED_PAIR_FIELDS に入っている場合は、同じ2文字の並びを持つ熟語を同じ問題に入れない
+          子の数の確率は難度ごとに変える（CHILD_COUNT_WEIGHTS_BY_DIFFICULTY。やさしいほどグループが大きく、番号が少ない）
           次のどれかに当てはまる問題は捨てて作り直す
             - 指定の語数に届かなかった
             - 見える文字のマスが、全部の文字のマスの MIN_VISIBLE_RATIO 未満
@@ -24,7 +25,9 @@ words テーブルに登録された熟語から、指定した条件の問題�
             - 教科が LONG_WORD_FIELDS に入っているとき、
               LONG_WORD_LENGTH 文字以上の熟語が語数の LONG_WORD_RATIO（切り上げ）未満
             - 教科が NUMBER_COUNT_FIELDS に入っているとき、
-              空欄の番号の数が 語数÷NUMBER_COUNT_DIVISOR（切り上げ）未満
+              空欄の番号の数が 語数÷NUMBER_COUNT_DIVISOR[難度]（切り上げ）未満
+            - 難度が ENTRY_DIFFICULTIES に入っているとき、
+              その番号だけが空欄の熟語（思い出せばすぐ埋まる入口）が1つもない番号がある
           試行回数の上限は条件ごとに数える
        c. 生成した問題ごとに、空欄の番号をランダムに入れ替え、熟語を並べ替える
           熟語は文字数の少ない順に並べ、同じ文字数の中はランダムにする
@@ -63,18 +66,29 @@ WORD_COUNT_ALL_CHOICE = "4"
 
 # ==== パラメータ ====
 MAX_TOTAL_ATTEMPTS = 10000          # 1条件あたりの試行回数の上限
-# 制約をかける教科（2026-12-23 決定）：3文字以上の熟語の保証だけ教養のみ、ほかは全教科
-#   理科・社会は3文字以上の熟語が少なく、保証をかけると「やさしい」の問題がほとんど作れないため外す
-#   （理科・社会は問題を多めに生成して選ぶ）
+# 制約をかける教科：3教科とも同じ条件をかける（2026-12-26 決定）
+#   3文字以上の熟語の下限は、3割だと理科・社会のやさしいがほとんど作れないため、3教科とも2割（切り上げ）にした
+#   （9語で2、15語で3、21語で5。やさしいの語のうち3文字以上は理科15%、社会12%、教養11%）
 NO_SHARED_PAIR_FIELDS = {"理科", "社会", "教養"}    # 同じ2文字の並びを持つ熟語を同じ問題に入れない教科
 MIN_VISIBLE_RATIO = 0.3             # 見える文字のマスの割合の下限
 LEVEL_RATIO_FIELDS = {"理科", "社会", "教養"}       # 指定難度の熟語の割合を保証する教科
 LEVEL_RATIO = 0.3                   # 難度2以上の問題で、指定難度の熟語が占める割合の下限
-LONG_WORD_FIELDS = {"教養"}         # 長い熟語の割合を保証する教科
+LONG_WORD_FIELDS = {"理科", "社会", "教養"}         # 長い熟語の割合を保証する教科
 LONG_WORD_LENGTH = 3                # 長い熟語とみなす文字数（この文字数以上）
-LONG_WORD_RATIO = 0.3               # 長い熟語が占める割合の下限
+LONG_WORD_RATIO = 0.2               # 長い熟語が占める割合の下限
 NUMBER_COUNT_FIELDS = {"理科", "社会", "教養"}      # 空欄の番号の数を保証する教科
-NUMBER_COUNT_DIVISOR = 3            # 空欄の番号の数の下限は 語数÷この値（切り上げ）
+# 空欄の番号の数の下限は 語数÷この値（切り上げ）。難度ごと（DBの難度: 値）
+#   やさしいはグループを大きくして番号を減らすので、÷3 のままだと狙った問題（番号の少ない問題）が捨てられる
+NUMBER_COUNT_DIVISOR = {1: 4, 2: 3, 3: 3}
+# 子の数の確率（{子の数: 確率}）。難度ごと（DBの難度: 確率）。理科・社会はやさしい（1）と難しい（3）を使う（2026-12-26 決定）
+#   語数が同じなら、グループが大きいほど番号が少なく、1つの番号が入る熟語が多くなる（やさしくなる）
+CHILD_COUNT_WEIGHTS_BY_DIFFICULTY = {
+    1: {2: 0.0, 3: 0.5, 4: 0.5},
+    2: {2: 0.2, 3: 0.5, 4: 0.3},
+    3: {2: 0.4, 3: 0.4, 4: 0.2},
+}
+# すべての番号に「その番号だけが空欄の熟語」が1つ以上あることを求める難度（やさしいのみ）
+ENTRY_DIFFICULTIES = {1}
 
 # ==== パス ====
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -158,13 +172,29 @@ def meets_long_word_ratio(puzzle_words, field, word_count):
     return sum(1 for entry in puzzle_words if len(entry["word"]) >= LONG_WORD_LENGTH) >= required
 
 
-def meets_number_count(puzzle_words, field, word_count):
+def meets_number_count(puzzle_words, field, difficulty, word_count):
     """空欄の番号の数の下限を満たすか（対象外の教科なら常に満たす）"""
     if field not in NUMBER_COUNT_FIELDS:
         return True
-    required = math.ceil(word_count / NUMBER_COUNT_DIVISOR)
+    required = math.ceil(word_count / NUMBER_COUNT_DIVISOR[difficulty])
     numbers = {number for entry in puzzle_words for _kanji, number in entry["blanks"].values()}
     return len(numbers) >= required
+
+
+def meets_entry(puzzle_words, difficulty):
+    """
+    すべての番号に、その番号だけが空欄の熟語（入口）が1つ以上あるか（対象外の難度なら常に満たす）。
+    入口があれば、その熟語を思い出すだけでその番号が埋まる
+    """
+    if difficulty not in ENTRY_DIFFICULTIES:
+        return True
+    numbers = {number for entry in puzzle_words for _kanji, number in entry["blanks"].values()}
+    entries = set()
+    for entry in puzzle_words:
+        own_numbers = {number for _kanji, number in entry["blanks"].values()}
+        if len(own_numbers) == 1:
+            entries |= own_numbers
+    return numbers <= entries
 
 
 def shuffle_question(puzzle_words):
@@ -222,8 +252,9 @@ def generate_condition(words, field, difficulty, word_count, target):
     """
     1条件（教科・難度・語数）分の問題を、指定の問題数に届くまで生成する。
     words は {熟語: 難度}。
+    子の数の確率は難度ごとの CHILD_COUNT_WEIGHTS_BY_DIFFICULTY を使う。
     指定の語数に届かなかった問題、見える文字の割合・指定難度の熟語の割合・長い熟語の割合・空欄の番号の数が
-    下限に届かない問題は捨てて作り直し、
+    下限に届かない問題、入口のない番号がある問題（やさしいのみ）は捨てて作り直し、
     試行回数が上限に達したら作れた分だけで終える。
     戻り値: (rows, attempts)
         rows: CSVに書く行のリスト（1行=1問）
@@ -235,7 +266,8 @@ def generate_condition(words, field, difficulty, word_count, target):
     attempts = 0
     while len(rows) < target and attempts < MAX_TOTAL_ATTEMPTS:
         attempts += 1
-        puzzle_words, stats = generate_puzzle(word_list, word_count, no_shared_pair=no_shared_pair)
+        puzzle_words, stats = generate_puzzle(word_list, word_count, no_shared_pair=no_shared_pair,
+                                              child_weights=CHILD_COUNT_WEIGHTS_BY_DIFFICULTY[difficulty])
         if not stats["reached"]:
             continue
         if visible_ratio(puzzle_words) < MIN_VISIBLE_RATIO:
@@ -244,7 +276,9 @@ def generate_condition(words, field, difficulty, word_count, target):
             continue
         if not meets_long_word_ratio(puzzle_words, field, word_count):
             continue
-        if not meets_number_count(puzzle_words, field, word_count):
+        if not meets_number_count(puzzle_words, field, difficulty, word_count):
+            continue
+        if not meets_entry(puzzle_words, difficulty):
             continue
         shown, answer_text, data = format_question(shuffle_question(puzzle_words))
         rows.append([len(rows) + 1, field, difficulty, word_count, shown, answer_text, data])

@@ -17,7 +17,8 @@ JST = timezone(timedelta(hours=9))
 ANSWER_SHEET = "解答"
 ANSWER_HEADER = [
     "送信日時", "名前", "学年", "教科", "難度", "語数", "設問番号", "問題ID",
-    "空欄の数", "正解数", "別解", "解答時間（秒）", "解答", "知らない熟語の数", "知らない熟語", "感じた難しさ",
+    "空欄の数", "正解数", "別解", "解答時間（秒）", "解答", "知らない熟語の数", "知らない熟語",
+    "難度より難しい熟語の数", "難度より難しい熟語", "感じた難しさ",
     "表示の難度との比較",
     "段階", "何問目", "最初に選んだ教科",
 ]
@@ -35,8 +36,10 @@ GRADES = (
     + ["社会人", "その他"]
 )
 NO_UNKNOWN = "知らない熟語はなかった"
+# 解答を送信の Q2：表示の難度にしては明らかに難しい熟語（知らない熟語と重なってもよい。集計で分ける）
+NO_TOO_HARD = "明らかに難しい熟語はなかった"
 FEELINGS = ["とてもやさしい", "やさしい", "ちょうどよい", "難しい", "とても難しい"]
-# 解答を送信の Q3：問題の難度（やさしい・ふつう・難しい）に対して、難しさが合っていたか
+# 解答を送信の Q4：問題の難度（やさしい・ふつう・難しい）に対して、難しさが合っていたか
 COMPARED = ["やさしすぎた", "少しやさしかった", "合っていた", "少し難しかった", "難しすぎた"]
 SCALE = ["1", "2", "3", "4", "5"]
 REUSE = ["ぜひ使いたい", "時間があれば使いたい", "あまり使いたくない", "使いたくない"]
@@ -150,7 +153,7 @@ def fix_unknown(key, none_label=NO_UNKNOWN):
     """いくつでも選べる設問の選択を整える：「なし」の選択肢（none_label）とほかの選択肢は同時に選べないようにする
 
     「なし」を選んだらほかの選択を外し、ほかを選んだら「なし」を外す。
-    知らなかった熟語（「知らない熟語はなかった」）と、アンケートの良かった点・悪かった点（「特になし」）で使う。
+    知らなかった熟語（「知らない熟語はなかった」）、難度より難しい熟語（「明らかに難しい熟語はなかった」）と、アンケートの良かった点・悪かった点（「特になし」）で使う。
     """
     current = st.session_state.get(key) or []
     previous = st.session_state.get(key + "_previous", [])
@@ -214,11 +217,19 @@ def show():
         "知らなかった熟語", result["words"] + [NO_UNKNOWN], label_visibility="collapsed",
         selection_mode="multi", key=unknown_key, on_change=fix_unknown, args=(unknown_key,),
     )
-    question(2, "この問題は自分にとって難しかったですか")
-    feeling = st.radio("問題の難しさ", FEELINGS, index=None, horizontal=True, label_visibility="collapsed")
-    # Q3 は Q2 のあとに聞く（先に難度を意識させると、Q2 の答えが引っぱられるため）
+    # Q2：表示の難度にしては明らかに難しい熟語。パズルの形の難しさと切り分けて、語の難度の当たり外れを語ごとに見るため
     level = difficulties_of(result["field"]).get(result["difficulty"], "")
-    question(3, f"この問題の難しさは、「{level}」として合っていましたか")
+    too_hard_key = f"too_hard_{result['question_id']}_{result['seconds']}"
+    question(2, f"「{level}」の問題にしては、明らかに難しいと思った熟語を選んでください",
+             f"いくつでも選べます。なければ「{NO_TOO_HARD}」を選んでください")
+    too_hard = st.pills(
+        "難度より難しい熟語", result["words"] + [NO_TOO_HARD], label_visibility="collapsed",
+        selection_mode="multi", key=too_hard_key, on_change=fix_unknown, args=(too_hard_key, NO_TOO_HARD),
+    )
+    question(3, "この問題は自分にとって難しかったですか")
+    feeling = st.radio("問題の難しさ", FEELINGS, index=None, horizontal=True, label_visibility="collapsed")
+    # Q4 は Q3 のあとに聞く（先に難度との比較を聞くと、Q3 の答えが引っぱられるため）
+    question(4, f"この問題の難しさは、「{level}」として合っていましたか")
     compared = st.radio("表示の難度との比較", COMPARED, index=None, horizontal=True, label_visibility="collapsed")
     consent = True if in_flow else ask_consent()
 
@@ -229,6 +240,8 @@ def show():
             message.error("名前と学年を入力してください")
         elif not unknown:
             message.error("知らなかった熟語を選んでください。なければ「知らない熟語はなかった」を選んでください")
+        elif not too_hard:
+            message.error(f"明らかに難しいと思った熟語を選んでください。なければ「{NO_TOO_HARD}」を選んでください")
         elif feeling is None:
             message.error("問題の難しさを選んでください")
         elif compared is None:
@@ -237,12 +250,14 @@ def show():
             message.error("同意のチェックを入れてください")
         else:
             unknown_words = [word for word in result["words"] if word in unknown]   # 問題の並び順にそろえる
+            too_hard_words = [word for word in result["words"] if word in too_hard]
             row = [
                 now_text(), name, grade,
                 result["field"], result["difficulty"], result["word_count"], result["question"], result["question_id"],
                 result["blank_count"], result["ok_count"], "別解" if result["alt"] else "",
                 result["seconds"], result["answers_text"],
-                len(unknown_words), " ".join(unknown_words), feeling, compared,
+                len(unknown_words), " ".join(unknown_words),
+                len(too_hard_words), " ".join(too_hard_words), feeling, compared,
             ] + flow.record_info()
             if send(ANSWER_SHEET, ANSWER_HEADER, row, name, grade, message):
                 st.session_state.evaluation_sent = result_key(result)
