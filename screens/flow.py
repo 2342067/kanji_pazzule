@@ -488,8 +488,17 @@ def show_free():
 def show_end():
     """終わりの画面"""
     page_header.show()
-    st.subheader("評価実験は以上です")
-    st.write("ご協力ありがとうございました  \n同じリンクから自分の名前で入り、「続きから始める」を選ぶと他の問題を解くこともできます。\n\n"
+    # 終わったことが一目で分かるよう、緑の枠の中に大きく出す（色は解答画面の正解の緑と同じ）
+    # 狭い画面でも「ご協力ありがとうございました」が1行に収まるよう、文字の大きさを画面の幅に合わせる
+    st.markdown(
+        '<div style="border:2px solid #16a34a;background:#f0fdf4;border-radius:12px;padding:20px 16px;'
+        'text-align:center;margin:8px 0 24px">'
+        '<div style="color:#16a34a;font-size:clamp(22px,7.5vw,28px);font-weight:bold;line-height:1.4">評価実験は以上です</div>'
+        '<div style="color:#166534;font-size:clamp(16px,5vw,20px);font-weight:bold;line-height:1.5;margin-top:6px;white-space:nowrap">'
+        'ご協力ありがとうございました</div></div>',
+        unsafe_allow_html=True,
+    )
+    st.write("同じリンクから自分の名前で入り、「続きから始める」を選ぶと他の問題を解くこともできます。\n\n"
              "続けて問題を解いたら、そのたびに解答を送っていただけると、さらに助かります")
     if st.button("続けて問題を解く", type="primary"):
         st.session_state.page = "title"
