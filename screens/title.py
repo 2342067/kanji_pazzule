@@ -55,7 +55,9 @@ export default function(component) {
     // ヘッダー：ロゴは出さず、右に「遊び方」。押すと今の画面に重ねて遊び方を出す
     // 評価実験の回答を送れる設定のときだけ、その左に「評価実験について」を出す（これも重ねて出す）
     const buttons = [[ICON_HELP, "遊び方", () => openOverlay(root, "遊び方", helpBody())]];
-    if (data.about) buttons.unshift(aboutButton(root, data.about, false));
+    // 評価実験の自由な1問（data.backToGuide）では、左端に「案内に戻る」を出す。並びきるよう、評価実験についてはスマホの幅でアイコンだけにする
+    if (data.about) buttons.unshift(aboutButton(root, data.about, !!data.backToGuide));
+    if (data.backToGuide) buttons.unshift([ICON_BACK, "案内に戻る", () => setTriggerValue("back_guide", true)]);
     page.appendChild(makeHeader(null, buttons, false));
 
     // タイトルロゴ：中央揃えで大きく出す
@@ -86,6 +88,7 @@ title_screen = st.components.v2.component("title_screen", html=HTML, css=CSS, js
 
 
 def show():
+    from screens import flow   # flow が title を読み込むので、ここで読み込む
     result = title_screen(
         key="title_screen",
         data={
@@ -93,8 +96,10 @@ def show():
             "fields": [[f, f] for f in FIELDS],
             "field": st.session_state.get("field"),
             "about": about_data(),
+            "backToGuide": flow.is_free_step(),
         },
         on_pick_change=lambda: None,
+        on_back_guide_change=lambda: None,
     )
 
     if result.pick is not None:
@@ -105,4 +110,9 @@ def show():
             st.session_state.word_count = None
         st.session_state.field = result.pick
         st.session_state.page = "question_select"
+        st.rerun()
+
+    # 評価実験の自由な1問で、案内を読み落としたときに案内の画面へ戻る
+    if result.back_guide:
+        st.session_state.page = "flow_free"
         st.rerun()

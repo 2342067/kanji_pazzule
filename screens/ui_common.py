@@ -63,7 +63,7 @@ GUIDE_HELP = {
             "items": [
                 "「解答する」を押すと、正解数と模範解答が出ます",
                 "違う番号に同じ漢字が入っていると、解答できません",
-                "未解答があるときは、もう一度押すと解答します",
+                "分からないときは、もう一度押すとそのまま解答できます",
                 "模範解答と違っても、すべての熟語が成り立っていれば正解です（別解）",
             ],
         },
@@ -89,13 +89,14 @@ GUIDE_ABOUT = {
     "steps": [
         "名前と学年を入力し、理科と社会が得意かどうかと、参加する教科（理科、社会、両方）を選びます",
         "流れに沿って決められた条件の問題を解きます（教養のやさしい・難しいと、選んだ教科のやさしい・難しい）。条件ごとに、3問の中から1つ選んで解きます",
-        "1問解くごとに、知らなかった熟語と、感じた難しさを選んで送信します",
-        "最後に、教科や難しさを自分で選んだ問題を1問解き、全体のアンケートに答えます",
+        "1問解くごとに、知らなかった熟語や、難しすぎると思った熟語、感じた難しさを選んで送信します",
+        "最後に、教科や難しさを自分で選んだ問題を1問解き、まとめのアンケートに答えます",
         "「評価実験は以上です」のページが表示されたら完了です",
     ],
     "notes_heading": "お願い",
     "notes": [
         "評価実験には、案内でお送りした評価実験用のページから参加してください",
+        "分からないときは、空欄のまま解答して送信してください",
         "問題と問題の間で一度閉じても、同じ名前と学年を入れれば続きから始められます",
         "評価実験が終わったあとも、もし問題を解いたら解答をそのまま送信していただけると助かります",
     ],
@@ -222,6 +223,8 @@ COMMON_CSS = """
 .overlay-close:active { background: var(--gray-bg); }
 .overlay-body { overflow-y: auto; overscroll-behavior: contain; padding: 0 16px; font-size: 14px; line-height: 1.7; }
 .overlay-foot { padding: 12px 16px 16px; }
+/* ボタンの上に出す短い添え書き（評価実験の流れの1問目で最初に開く遊び方の「いつでも開ける」） */
+.overlay-note { font-size: 13px; color: var(--sub); text-align: center; margin-bottom: 8px; }
 .overlay-ok {
     width: 100%; font-size: 14px; padding: 8px; font-family: inherit; border-radius: 999px;
     border: 1px solid #378ADD; background: var(--bg); color: #185fa5;
@@ -395,6 +398,7 @@ function openOverlay(root, title, body, onClose, options) {
     card.appendChild(bodyBox);
 
     const foot = el("div", "overlay-foot");
+    if (opts.footNote) foot.appendChild(el("div", "overlay-note", opts.footNote));
     const ok = el("button", "overlay-ok", opts.okLabel || "閉じる");
     ok.type = "button";
     ok.addEventListener("click", close);

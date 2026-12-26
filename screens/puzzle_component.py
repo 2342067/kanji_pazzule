@@ -259,7 +259,11 @@ export default function(component) {
 
     function showHelp() {
         if (state.pauseStart === null) state.pauseStart = Date.now();
-        const options = state.firstHelp ? { full: true, okLabel: "問題をはじめる", buttonOnly: true } : {};
+        // 最初に開くときだけ、ボタンの上に「あとからでも開ける」ことを添える（本文はスクロールするが、ボタンの周りは常に見える）
+        const options = state.firstHelp
+            ? { full: true, okLabel: "問題をはじめる", buttonOnly: true,
+                footNote: "この画面は、問題画面の右上の「遊び方」からいつでも開けます" }
+            : {};
         openOverlay(root, "遊び方", helpBody(), () => {
             state.pausedMs += Date.now() - state.pauseStart;
             state.pauseStart = null;

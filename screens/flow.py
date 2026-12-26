@@ -76,8 +76,8 @@ REPICK_HEADER = [
 INTRO_TEXT = (
     # 段落（空行）で分けて、間をあけて読みやすくする
     "漢字抜け熟語パズルの評価実験にご協力いただき、ありがとうございます。\n\n"
-    "この評価実験では、決められた問題をいくつか解いたあと、好きな問題を1問解き、最後にアンケートに答えていただきます。"
-    "問題を1問解くごとに、知らなかった熟語と、感じた難しさを選択してください。\n\n"
+    "この評価実験では、決められた問題をいくつか解いたあと、好きな問題を1問解き、最後にまとめのアンケートに答えていただきます。  \n"
+    "問題を1問解くごとに、知らなかった熟語や難しすぎると思った熟語、感じた難しさを選択してください。\n\n"
     "問題と問題の間で一度閉じても、同じ名前と学年を入れれば続きから始められます。"
 )
 
@@ -179,6 +179,14 @@ def progress_text():
     """「1問目／全5問」のような進み具合"""
     f = flow()
     return f"{f['index'] + 1}問目／全{len(f['steps'])}問"
+
+
+def is_first_question():
+    """評価実験の流れの1問目かどうか（解答画面で模範解答の切り替えを目立たせるため）"""
+    if not in_flow():
+        return False
+    step = current_step()
+    return step is not None and step["stage"] != STAGE_FREE and flow()["index"] == 0
 
 
 def take_first_help():
@@ -380,6 +388,25 @@ def show_start_questions():
         st.rerun()
 
 
+def show_intro():
+    """開始の画面の説明を読み直す画面（1問目の候補を選ぶ画面の「説明に戻る」から開く）
+    開始の画面そのものには戻さない（開始シートに記録済みで、もう一度「次へ」を押すと続きからの確認になるため）"""
+    page_header.show()
+    st.subheader("評価実験")
+    st.write(INTRO_TEXT)
+    if st.button("問題の選択に戻る", type="primary"):
+        st.session_state.page = "flow_pick"
+        st.rerun()
+
+
+def is_free_step():
+    """評価実験の流れの、自由な1問のところかどうか（タイトル画面に「案内に戻る」を出すため）"""
+    if not in_flow():
+        return False
+    step = current_step()
+    return step is not None and step["stage"] == STAGE_FREE
+
+
 def show_pick():
     """共通・追加の問題：その条件の候補から1つ選ぶ画面"""
     step = current_step()
@@ -397,7 +424,8 @@ def show_pick():
             "解答する前なら、問題画面の「戻る」で別の問題に選び直せます")
     # 理科・社会の問題の前には、熟語の性質（教科らしくない語も含む）を伝える
     if step["field"] in SUBJECTS:
-        text += "<br>" + SUBJECT_WORDS_NOTE
+        # 読み飛ばされないよう、色を付けて太字にする
+        text += f'<br><span style="color:#b45309;font-weight:bold">{SUBJECT_WORDS_NOTE}</span>'
     st.markdown(text, unsafe_allow_html=True)
     # ボタンは設問番号ではなく 1、2、3 と出す（順番に解くものではなく、どれを選んでもよいと分かるように）
     # 横1列に並べる（st.columns はスマホの幅で縦に並んでしまうため、横向きの入れ物を使う。見た目は main/style.py）
@@ -409,6 +437,19 @@ def show_pick():
                 st.session_state.flow_pick_position = position
                 st.session_state.page = "question"
                 st.rerun()
+
+    # 説明を読み落としたとき用の戻るボタン（問題を解く前の画面にだけ付ける）
+    #   1問目：開始の画面の説明を読み直す画面へ
+    #   追加の1問目（解くか聞かれた人）：解くか聞く画面へ（「解かずに進む」を選び直せる）
+    f = flow()
+    if step["stage"] == STAGE_COMMON and f["index"] == 0:
+        if st.button("説明に戻る"):
+            st.session_state.page = "flow_intro"
+            st.rerun()
+    elif step["stage"] == STAGE_EXTRA and f["index"] == common_count() and f["choice"] != CHOICE_BOTH:
+        if st.button("戻る"):
+            st.session_state.page = "flow_extra"
+            st.rerun()
 
 
 def show_extra():
@@ -423,6 +464,8 @@ def show_extra():
         f["extra_asked"] = True
         go_to_step()
     if st.button("解かずに進む"):
+        # 追加の候補を選ぶ画面から「戻る」で来て選び直した場合に備え、追加の問題を外しておく
+        f["steps"] = build_steps(f["subject"], False)
         f["extra_asked"] = True
         go_to_step()
 

@@ -14,6 +14,8 @@ HTML = '<div class="root"></div>'
 # 「自分の解答」と「模範解答」をボタンで切り替えられる（上の番号マスと熟語カードの両方が変わる。最初は自分の解答）
 # ○×※と枠の色は、どちらの表示でも自分の解答の結果のまま
 # 評価実験の流れの途中（data.flow）は、ヘッダーの「タイトルへ」「問題選択」を出さない（解答を送信して次へ進む）
+# 評価実験の流れの1問目（data.modelHint）は、切り替えに気づくよう「模範解答」のボタンを点滅させ、下に説明を出す
+#   点滅は「模範解答」を一度押したら止める。説明はそのまま残す
 CSS = COMMON_CSS + """
 .box.ok { border-color: var(--ok); }
 .box.ng { border-color: var(--err); }
@@ -24,13 +26,25 @@ CSS = COMMON_CSS + """
 .blank.ng { border-color: var(--err); cursor: default; }
 .score { font-size: 14px; min-height: 1.2em; margin-top: 4px; }
 .score-row { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
-.score-row .score { margin-top: 0; min-height: 0; line-height: 24px; }
+.score-row .score { margin-top: 0; min-height: 0; line-height: 24px; font-size: 18px; font-weight: bold; }
+/* 全問正解（別解も含む）は緑。別解のときは「別解」の札を添える */
+.score.perfect { color: var(--ok); }
+.score .alt-tag {
+    display: inline-block; margin-left: 6px; padding: 0 8px; border: 1.5px solid var(--ok); border-radius: 999px;
+    font-size: 13px; line-height: 20px; vertical-align: 2px;
+}
 .view-switch { display: inline-flex; background: var(--gray-bg); border-radius: 999px; padding: 2px; }
 .view-switch button {
     border: none; background: transparent; color: var(--sub); font-family: inherit; font-size: 13px;
     line-height: 20px; padding: 0 12px; border-radius: 999px; cursor: pointer;
 }
 .view-switch button.on { background: #e6f1fb; color: #185fa5; font-weight: bold; }
+.view-switch button.pulse { animation: view-pulse 1.2s ease-in-out infinite; }
+@keyframes view-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(55, 138, 221, 0); }
+    50% { box-shadow: 0 0 0 3px rgba(55, 138, 221, 0.55); background: #e6f1fb; color: #185fa5; }
+}
+.view-hint { font-size: 13px; color: var(--sub); text-align: right; margin-top: 4px; }
 """
 
 JS = COMMON_JS + """
@@ -80,18 +94,26 @@ export default function(component) {
     header.appendChild(bar);
     // 正解数の行：右端に、熟語カードの表示を切り替えるボタン
     const scoreRow = el("div", "score-row");
-    scoreRow.appendChild(el("div", "score", okCount === numbers.length ? (data.alt ? "全問正解！（別解）" : "全問正解！") : numbers.length + "問中" + okCount + "問正解"));
+    const perfect = okCount === numbers.length;
+    const score = el("div", "score" + (perfect ? " perfect" : ""), perfect ? "全問正解！" : numbers.length + "問中" + okCount + "問正解");
+    if (perfect && data.alt) score.appendChild(el("span", "alt-tag", "別解"));
+    scoreRow.appendChild(score);
     const viewSwitch = el("div", "view-switch");
     const viewButtons = {};
     [["mine", "自分の解答"], ["model", "模範解答"]].forEach(([view, label]) => {
         const b = el("button", null, label);
         b.type = "button";
-        b.addEventListener("click", () => { parentElement.answerView = view; render(); });
+        b.addEventListener("click", () => {
+            parentElement.answerView = view;
+            if (view === "model") parentElement.modelSeen = true;
+            render();
+        });
         viewButtons[view] = b;
         viewSwitch.appendChild(b);
     });
     scoreRow.appendChild(viewSwitch);
     header.appendChild(scoreRow);
+    if (data.modelHint) header.appendChild(el("div", "view-hint", "「模範解答」を押すと答えが見られます"));
     root.appendChild(header);
 
     const grid = el("div", "grid");
@@ -134,6 +156,7 @@ export default function(component) {
             kanji.textContent = (view === "mine" ? answers[n] : correct[n]) || "\u00a0";
         });
         Object.keys(viewButtons).forEach((v) => viewButtons[v].classList.toggle("on", v === view));
+        viewButtons.model.classList.toggle("pulse", !!data.modelHint && !parentElement.modelSeen);
         // 遊び方の例題（.example）の空欄は問題とは別物なので書き直さない
         root.querySelectorAll(".blank").forEach((blank) => {
             if (blank.closest(".example")) return;
@@ -162,7 +185,7 @@ def is_alt_answer(question_words, answers, field):
     問題全体で判定する（番号ごと、熟語ごとの部分的な判定はしない）。次のすべてを満たせば別解とする。
         - すべての番号に解答がある
         - 違う番号に同じ漢字を入れていない（番号と漢字は1対1）
-        - 解答を入れた熟語が、すべてその教科の語（難度は問わない）として words テーブルにある
+        - 解答を入れた熟語が、すべて words テーブルにある（3教科のどれの語でもよい。難度は問わない。2026-12-26 変更）
         - 解答を入れた熟語どうしが同じにならない
     """
     numbers = {blank_number for _word, _position, blank_number in question_words}
@@ -181,7 +204,8 @@ def is_alt_answer(question_words, answers, field):
     if len(set(filled_words)) != len(filled_words):
         return False
 
-    vocabulary = {word for _id, word, _field, _difficulty in get_words(field=field)}
+    # 理科・社会の問題で普通の語（教養にある語）を作った解答も認めるため、教科は問わない（field は使わない）
+    vocabulary = {word for _id, word, _field, _difficulty in get_words()}
     return all(word in vocabulary for word in filled_words)
 
 
@@ -241,7 +265,7 @@ def show():
         key=f"answer_{question_id}",
         data={"title": APP_TITLE, "info": question_info(), "words": words, "answers": answers, "alt": alt,
               "seconds": st.session_state.get("seconds", 0), "evaluation": is_enabled(), "flow": flow.in_flow(),
-              "about": about_data(), "sendLabel": send_label()},
+              "about": about_data(), "sendLabel": send_label(), "modelHint": flow.is_first_question()},
         on_to_title_change=lambda: None,
         on_to_select_change=lambda: None,
         on_to_evaluation_change=lambda: None,

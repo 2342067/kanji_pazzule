@@ -29,6 +29,8 @@ elif st.session_state.page == "survey":
     evaluation.show_survey()
 elif st.session_state.page == "flow_start":
     flow.show_start()
+elif st.session_state.page == "flow_intro":
+    flow.show_intro()
 elif st.session_state.page == "flow_pick":
     flow.show_pick()
 elif st.session_state.page == "flow_extra":
